@@ -1,0 +1,142 @@
+package local.learnharness.pad
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.json.JSONObject
+
+/** A ticket is valid only for the desktop's current question, ordering and checked rows. */
+internal data class Choices(val token: String, val size: Int, val multi: Boolean,
+                            val selected: Set<Int>, val ready: Boolean) {
+    companion object {
+        fun parse(data: JSONObject?): Choices? {
+            if (data == null) return null
+            val size = data.getInt("size")
+            val indices = data.getJSONArray("selected")
+            val multi = data.getBoolean("multi")
+            require(size in 1..26 && indices.length() <= if (multi) size else 1)
+            val selected = (0 until indices.length()).map { indices.getInt(it) }.toSet()
+            require(selected.all { it in 0 until size })
+            return Choices(data.getString("token"),size,multi,selected,data.getBoolean("ready"))
+        }
+    }
+}
+
+internal class AnswerControl {
+    var choices by mutableStateOf<Choices?>(null)
+        private set
+    var pending by mutableStateOf<Int?>(null)
+        private set
+    var accepted by mutableStateOf(false)
+        private set
+    private var sent = false
+    private var sentAt = 0L
+    var uncertain by mutableStateOf(false)
+
+    fun reset() {
+        choices = null
+        accepted = false
+        uncertain=false
+        clearTap()
+    }
+
+    fun cancel() {
+        if(sent && pending==SUBMIT) uncertain=true
+        clearTap()
+        choices = choices?.copy(ready = false)
+    }
+
+    private fun clearTap() {
+        pending = null
+        sent = false
+    }
+
+    fun tap(ticket: String, index: Int) {
+        val current = choices ?: return
+        if (accepted || uncertain || pending != null || current.token != ticket) return
+        if (index == SUBMIT) {
+            if (!current.ready || current.selected.isEmpty()) return
+        } else if (index !in 0 until current.size) return
+        pending = index
+    }
+
+    fun confirm() {
+        accepted = true
+        uncertain=false
+        clearTap()
+    }
+
+    // Never retry a click. A new ticket supersedes both queued and in-flight taps.
+    fun sync(next: Choices?, paperReady: Boolean, now:Long=System.nanoTime()): Int? {
+        if (next != choices || (sent && now-sentAt>=8_000_000_000L)) {
+            if(sent && pending==SUBMIT) uncertain=true
+            clearTap()
+            choices = next
+        }
+        val index = pending ?: return null
+        if (sent || next == null || accepted) return null
+        if (index == SUBMIT && !paperReady) return null
+        sent = true
+        sentAt=now
+        return index
+    }
+
+    companion object { const val SUBMIT = -1 }
+}
+
+@Composable
+internal fun AnswerBar(link: PadLink, saved:Boolean) {
+    val model = link.answers
+    val choice = model.choices ?: return
+    val pending = model.pending
+    val enabled = link.connected && pending == null && !model.accepted && !model.uncertain
+    val green = MaterialTheme.colorScheme.primary
+    Row(Modifier.fillMaxWidth().padding(vertical=2.dp), verticalAlignment=Alignment.CenterVertically,
+        horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+        Text(if (choice.multi) "多选" else "单选",color=green,fontSize=14.sp,fontWeight=FontWeight.Bold)
+        key(link.prompt) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(7.dp)) {
+                for (i in 0 until choice.size) {
+                    val selected = when {
+                        pending == null || pending == AnswerControl.SUBMIT -> i in choice.selected
+                        !choice.multi -> i == pending
+                        else -> (i in choice.selected) xor (i == pending)
+                    }
+                    val shape = RoundedCornerShape(if (choice.multi) 12.dp else 24.dp)
+                    Box(Modifier.size(48.dp).clip(shape)
+                        .background(if (selected) green else Color.White)
+                        .border(1.dp,if (selected) green else Color(0xffb7d4cb),shape)
+                        .toggleable(selected,enabled,if (choice.multi) Role.Checkbox else Role.RadioButton) {
+                            model.tap(choice.token,i)
+                        },contentAlignment=Alignment.Center) {
+                        Text(('A'+i).toString(),color=if (selected) Color.White else green,
+                            fontSize=17.sp,fontWeight=FontWeight.Bold)
+                    }
+                }
+            }
+        }
+        if(model.uncertain) TextButton(onClick={model.uncertain=false}) { Text("请核对电脑 · 确认未提交") }
+        Button(onClick={ model.tap(choice.token,AnswerControl.SUBMIT) },
+            enabled=enabled && saved && choice.ready && choice.selected.isNotEmpty(),
+            modifier=Modifier.height(48.dp),shape=RoundedCornerShape(14.dp)) {
+            Text(when {
+                model.accepted -> "电脑已接收"
+                !link.connected -> "等待重连"
+                pending == AnswerControl.SUBMIT -> "提交中…"
+                pending != null -> "同步中…"
+                else -> "提交"
+            },fontWeight=FontWeight.Bold)
+        }
+    }
+}

@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.env*
+*.log
+*.apk
+*.zip
+*.p12
+*.key
+*.pem
+*.crt
+*.dpapi
+pair.env
+wireless.json
+desktop.json
+pad.json
+local.properties

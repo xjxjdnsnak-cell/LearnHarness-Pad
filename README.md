@@ -1,0 +1,55 @@
+# LearnHarness Pad
+
+在安卓平板上用手写笔做题，电脑上的 LearnHarness 同步显示笔迹。你可以在平板上选答案、提交、阅读 AI 反馈，也可以圈选题干、公式和草稿继续追问。
+
+[下载 V0.17.0](../../releases/tag/v0.17.0) · [无线配置](pad/relay/README.md) · [许可证](LICENSE)
+
+## 先用 USB 试写
+
+准备一台 Android 10 或更高版本的平板、一根可传数据的 USB 线，以及装有兼容 LearnHarness 社区插件的 Windows x64 电脑。插件声明的最低宿主版本为 0.9.2。下载区的两个文件分别给平板和电脑使用。
+
+1. 在平板安装 `LearnHarness-Pad-v0.17.0.apk` 并打开。仅使用本机手写和笔记时，无需连接电脑。
+2. 在电脑打开 LearnHarness 设置里的插件目录。将 `usb-handwriting-0.17.0-windows-x64.zip` 解压到该目录，确认文件位于 `usb-handwriting/dist/manifest.json`。更新时只替换 `dist`，保留 `data`。
+3. 在设置中允许社区插件，刷新插件列表并启用「平板手写」。社区插件能访问本机文件和网络，请只启用你信任的插件。
+4. 安装 [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)，让电脑能执行 `adb`。在平板开发者选项里开启 USB 调试，连接数据线，只授权你信任的电脑。首次使用时只连接一台安卓设备。
+5. 电脑打开一道可作答的题，点击「手写」。保持平板应用在前台，试写几笔。电脑收到笔迹后，可在提交前查看原图。
+
+USB 联动不需要自行搭建服务器。点击底栏「锁定手势」可以屏蔽画布上的手指动作。使用 AI 功能仍需要电脑端的模型配置。
+
+## 无线直连
+
+V0.17 使用 WebRTC 数据通道，支持本地网络、IPv6 和 UDP 打洞。直连失败时自动重试，也可以切回 USB。没有 TURN 或学习内容中继回退。
+
+**无线首次连接和重新协商需要可用的信令服务及成对配置。** 发布包不提供公共配对账号。需要无线时，请按[自部署说明](pad/relay/README.md)配置自己的服务及两端凭据。仅插入 USB 不会自动生成无线配对。部分网络会限制直连。
+
+- 信令服务交换加密的连接信息。两端连接成功后关闭信令连接。公共 STUN 服务能看到请求来源地址。
+- 题目、笔迹、笔记和反馈在配对设备间传输。向 AI 提交答案或追问时，相关内容会按电脑端配置发送给模型服务。
+- 平板与电脑均可能保存笔记副本。请勿公开 `wireless.json`、私钥、笔记目录和学习数据。
+
+## 测试版说明
+
+APK 采用独立的项目签名，保留 USB 联动所需的调试能力。请勿在未备份本地笔记的情况下卸载已有应用。自行编译的同包名 APK 若签名不同，无法直接覆盖安装。
+
+下载后可用 PowerShell 的 `Get-FileHash -Algorithm SHA256` 对照发布页的 `SHA256SUMS.txt`。当前桌面预编译插件包含 Windows x64 原生模块。
+
+## 从源码构建
+
+使用 Node.js 22、npm、JDK 17 和 Android SDK 36。设置 `ANDROID_HOME`，在仓库根目录运行以下 PowerShell 命令。
+
+```powershell
+npm ci --ignore-scripts
+npm ci --prefix pad/desktop --ignore-scripts
+npm run build:plugin
+npm test
+.\pad\gradlew.bat -p pad :app:testDebugUnitTest :app:assembleDebug
+```
+
+- 桌面插件产物位于 `dist/pad/usb-handwriting`。将其中全部文件复制到插件目录的 `usb-handwriting/dist`。
+- 平板安装包位于 `pad/app/build/outputs/apk/debug/app-debug.apk`。加上 `-PpadQa` 可生成包名带 `.qa` 的独立测试包。
+- 默认测试会跳过 USB 和无线真机用例。运行条件见[实机测试说明](pad/relay/README.md)。
+
+## 来源与许可
+
+本仓库提供 [LearnHarness](https://github.com/amosblomqvist/learnharness) 的非官方平板配套应用、社区插件和可选信令服务。为独立构建和测试，附带宿主中所需的部分源码及适配代码。完整桌面应用需另行安装。
+
+仓库代码按 [GNU AGPL v3](LICENSE) 发布。AndroidX Ink、WebRTC、node-datachannel、ws、KaTeX、Marked、DOMPurify 等第三方依赖遵循各自的许可证。

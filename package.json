@@ -1,0 +1,21 @@
+{
+  "name": "learnharness-pad",
+  "version": "0.17.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "build:plugin": "node pad/desktop/build-plugin.mjs",
+    "test": "node --import tsx --test --test-concurrency=1 pad/desktop/*.test.mjs"
+  },
+  "devDependencies": {
+    "marked": "16.4.2",
+    "dompurify": "3.5.0",
+    "katex": "0.18.2",
+    "esbuild": "0.28.2",
+    "ws": "8.23.0",
+    "linkedom": "0.18.13",
+    "tsx": "4.23.12",
+    "typebox": "1.3.27"
+  }
+}

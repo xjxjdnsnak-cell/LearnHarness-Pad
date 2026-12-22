@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@/src/core": [
+        "src/core/i18n.ts"
+      ],
+      "@/*": [
+        "*"
+      ]
+    },
+    "strict": true
+  }
+}

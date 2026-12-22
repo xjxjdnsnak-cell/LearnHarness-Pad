@@ -1,0 +1,142 @@
+package local.learnharness.pad
+
+import android.content.SharedPreferences
+import android.view.MotionEvent
+import androidx.compose.runtime.*
+import androidx.ink.strokes.*
+import org.json.JSONArray
+import kotlin.math.*
+
+data class Favorite(
+    val type: Pen, val rgb: Int, val width: Float = type.width,
+    val opacity: Float = if (type == Pen.MARK) .4f else 1f,
+    val smooth: Float = 0f, val strength: Float = .85f, val curve: Float = 1f,
+    val edge: Float = .15f, val speed: Float = .1f
+) {
+    val argb get() = ((opacity*255).roundToInt() shl 24) or (rgb and 0xffffff)
+    fun json() = JSONArray(listOf(type.name, rgb, width, opacity, smooth, strength, curve, edge, speed))
+
+    companion object {
+        val initial = listOf(
+            Favorite(Pen.MONO, 0xff17212b.toInt()),
+            Favorite(Pen.INK, 0xff245db8.toInt()),
+            Favorite(Pen.MONO, 0xffd04440.toInt(), 1.8f),
+            Favorite(Pen.MONO, 0xff12745b.toInt(), 1.4f),
+            Favorite(Pen.MARK, 0xffffcf32.toInt()))
+        fun read(a: JSONArray): Favorite {
+            fun f(i: Int) = a.getDouble(i).toFloat()
+            return Favorite(Pen.valueOf(a.getString(0)), a.getInt(1), f(2), f(3), f(4), f(5), f(6), f(7), f(8))
+        }
+    }
+}
+
+enum class Mode { WRITE, ERASE, LASSO }
+enum class Filter(val label: String) { ALL("全部"), WRITING("普通笔"), MARKS("荧光笔") }
+enum class PenButton(val label: String) { ERASE("临时擦除"), SELECT("临时套索"), OFF("无操作") }
+
+class PenCase(private val prefs: SharedPreferences) {
+    private val stored = runCatching {
+        val a = JSONArray(prefs.getString("pens", "[]"))
+        List(a.length()) { Favorite.read(a.getJSONArray(it)) }
+    }.getOrNull()
+    var pens by mutableStateOf(stored?.takeIf { it.isNotEmpty() } ?: Favorite.initial)
+        private set
+    var index by mutableIntStateOf(prefs.getInt("active", 0).coerceIn(pens.indices))
+        private set
+    var mode by mutableStateOf(Mode.WRITE)
+    var previous = if (index == 0) 1 else 0
+    val current get() = pens[index]
+
+    fun select(at: Int) {
+        if (at != index) previous = index
+        index = at
+        mode = Mode.WRITE
+        prefs.edit().putInt("active", at).apply()
+    }
+
+    private fun replace(next: List<Favorite>, active: Int) {
+        if (next.isEmpty()) return
+        index = active.coerceIn(next.indices)
+        previous = (if (index > 0) index-1 else 1).coerceIn(next.indices)
+        pens = next
+        mode = Mode.WRITE
+        prefs.edit().putString("pens", JSONArray(next.map { it.json() }).toString())
+            .putInt("active", index).apply()
+    }
+    fun update(p: Favorite) = replace(pens.toMutableList().apply { set(index, p) }, index)
+    fun add(p: Favorite) = replace(pens + p, pens.size)
+    fun delete() = replace(pens.filterIndexed { i, _ -> i != index }, index)
+    fun move(from: Int, to: Int) {
+        if (from !in pens.indices || to !in pens.indices || from == to) return
+        val order = pens.indices.toMutableList()
+        order.add(to, order.removeAt(from))
+        replace(order.map { pens[it] }, order.indexOf(index))
+    }
+}
+
+// Feed transformed input, including coalesced points, to Ink's low-latency renderer.
+// Predictions get a separate filter state so they can never affect the permanent path.
+class InputFilter(private val pen: Favorite, private val density: Float) {
+    private var last: Dot? = null
+    private var start = 0L
+    private val props = arrayOf(MotionEvent.PointerProperties())
+    private val coords = arrayOf(MotionEvent.PointerCoords())
+
+    fun map(e: MotionEvent, i: Int, prediction: Boolean = false): MotionEvent {
+        if (last == null) start = e.eventTime
+        e.getPointerProperties(i, props[0])
+        var prev = last
+        var out: MotionEvent? = null
+        for (n in 0..e.historySize) {
+            val c = coords[0]
+            val historical = n < e.historySize
+            val time = if (historical) e.getHistoricalEventTime(n) else e.eventTime
+            if (historical) e.getHistoricalPointerCoords(i, n, c) else e.getPointerCoords(i, c)
+            val p = prev ?: Dot(c.x, c.y, time)
+            val ending = !historical && (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_POINTER_UP)
+            val weight = if (ending) 0f else pen.smooth * .72f
+            c.x += (p.x-c.x)*weight
+            c.y += (p.y-c.y)*weight
+            if (pen.type == Pen.INK) {
+                val velocity = hypot(c.x-p.x, c.y-p.y) / (density * (time-p.ms).coerceAtLeast(1))
+                val taper = if (ending) pen.edge else pen.edge*(1f-(time-start)/50f).coerceIn(0f, 1f)
+                c.pressure = tunedPressure(c.pressure, pen.strength, pen.curve, velocity, pen.speed, taper)
+            }
+            prev = Dot(c.x, c.y, time)
+            if (out == null) {
+                val action = when (e.actionMasked) {
+                    MotionEvent.ACTION_POINTER_DOWN -> MotionEvent.ACTION_DOWN
+                    MotionEvent.ACTION_POINTER_UP -> MotionEvent.ACTION_UP
+                    else -> e.actionMasked
+                }
+                out = MotionEvent.obtain(e.downTime, time, action, 1, props, coords, e.metaState,
+                    e.buttonState, e.xPrecision, e.yPrecision, e.deviceId, e.edgeFlags, e.source, e.flags)
+            } else out.addBatch(time, coords, e.metaState)
+        }
+        if (!prediction) last = prev
+        return checkNotNull(out)
+    }
+}
+
+fun Line.dots(): List<Dot> {
+    val point = StrokeInput()
+    return List(stroke.inputs.size) {
+        stroke.inputs.populate(it, point)
+        Dot(point.x, point.y, point.elapsedTimeMillis, point.pressure, point.tiltRadians, point.orientationRadians)
+    }
+}
+
+fun Line.rebuild(points: List<Dot>, color: Int = stroke.brush.colorIntArgb, width: Float = stroke.brush.size): Line {
+    val original = stroke.inputs
+    val batch = MutableStrokeInputBatch()
+    var last: Dot? = null
+    for (p in points) {
+        if (p.x == last?.x && p.y == last.y && p.ms == last.ms) continue
+        batch.add(original.getToolType(), p.x, p.y, p.ms-points.first().ms, original.getStrokeUnitLengthCm(),
+            if (original.hasPressure()) p.pressure.coerceIn(0f,1f) else StrokeInput.NO_PRESSURE,
+            if (original.hasTilt()) p.tilt.coerceIn(0f,Math.PI.toFloat()/2) else StrokeInput.NO_TILT,
+            if (original.hasOrientation()) p.orientation.coerceIn(0f,Math.PI.toFloat()*2) else StrokeInput.NO_ORIENTATION)
+        last = p
+    }
+    return Line(pen, Stroke(pen.brush(color, width.coerceIn(.3f, 80f)), batch),role)
+}

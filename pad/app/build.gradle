@@ -1,0 +1,64 @@
+plugins {
+    id 'com.android.application' version '9.1.0'
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.2.10'
+    id 'com.google.devtools.ksp' version '2.3.4'
+}
+
+android {
+    namespace 'local.learnharness.pad'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'local.learnharness.pad'
+        minSdk 29
+        targetSdk 36
+        versionCode 22
+        versionName '0.17.0'
+        if (project.hasProperty('padQa')) applicationIdSuffix '.qa'
+    }
+    buildFeatures { compose true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+// Reuse the repo's npm lockfile, including the exact KaTeX fonts used on desktop.
+def questionAssets = layout.buildDirectory.dir('generated/questionAssets').get().asFile
+def modules = rootProject.file('../node_modules')
+def readerScripts = ['marked/lib/marked.umd.js', 'dompurify/dist/purify.min.js',
+    'katex/dist/katex.min.js', 'katex/dist/katex.min.css'].collect { new File(modules, it) }
+def bundleQuestionAssets = tasks.register('bundleQuestionAssets', Sync) {
+    into questionAssets
+    into('question') {
+        from readerScripts
+        from(new File(modules, 'katex/dist')) { include 'fonts/*.woff2' }
+    }
+    for (lib in ['marked', 'dompurify', 'katex']) {
+        into("licenses/$lib") { from(new File(modules, lib)) { include 'LICENSE*' } }
+    }
+}
+android.sourceSets.main.assets.srcDir(questionAssets)
+tasks.named('preBuild').configure {
+    dependsOn bundleQuestionAssets
+    doFirst {
+        if (!readerScripts.every { it.isFile() } || !new File(modules, 'katex/dist/fonts/KaTeX_Main-Regular.woff2').isFile())
+            throw new GradleException('Run npm ci in the repository root before building Pad.')
+    }
+}
+
+dependencies {
+    implementation 'io.github.webrtc-sdk:android:150.7871.10'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'androidx.activity:activity-compose:1.11.0'
+    implementation platform('androidx.compose:compose-bom:2025.10.01')
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.foundation:foundation'
+    implementation 'androidx.input:input-motionprediction:1.0.1'
+    ['authoring', 'brush', 'geometry', 'rendering', 'strokes', 'storage'].each {
+        implementation "androidx.ink:ink-$it:1.0.0"
+    }
+    implementation 'androidx.room:room-runtime:2.8.4'
+    ksp 'androidx.room:room-compiler:2.8.4'
+    testImplementation 'junit:junit:4.13.2'
+}

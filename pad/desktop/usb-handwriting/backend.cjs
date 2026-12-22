@@ -1,0 +1,215 @@
+const { execFile } = require("node:child_process");
+const { promisify } = require("node:util");
+const { createHash } = require("node:crypto");
+const { existsSync, readFileSync } = require("node:fs");
+const { mkdir, readFile, writeFile, rename } = require("node:fs/promises");
+const { Wireless } = require("./wireless.cjs");
+const { PictureAsk } = require("./ask.cjs");
+const { Notes } = require("./notes.cjs");
+const path = require("node:path");
+const net = require("node:net");
+
+const run = promisify(execFile);
+const pkg = "local.learnharness.pad";
+const offline = "请用 USB 连接已授权的平板，并在前台打开 Learn Harness Pad";
+const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+
+function pageKey(identity) {
+  if (typeof identity !== "string" || !identity || identity.length>4096) throw new Error("题目标识无效");
+  return createHash("sha256").update(identity).digest("hex");
+}
+
+// Store only the selected, normalized raster. Never resolve arbitrary input URLs or file paths.
+function picture(src) {
+  if (typeof src!=="string" || src.length>1000030 || !/^data:image\/(png|jpeg);base64,[a-z0-9+/]+=*$/i.test(src))
+    throw new Error("题图格式或大小不支持");
+  const bytes=Buffer.from(src.split(",")[1],"base64");
+  if (!bytes.length || bytes.length>750000) throw new Error("题图过大，请裁剪后重试");
+  return {src,id:createHash("sha256").update(bytes).digest("hex")};
+}
+
+function request(input) {
+  if (!input || !uuid.test(input.owner) || !["sync","read","end","receipt"].includes(input.op))
+    throw new Error("无效的平板连接请求");
+  const { owner, op } = input;
+  if (op === "end") return { owner, op };
+  if (op === "receipt") return {owner,op,key:pageKey(input.identity)};
+  const { identity, prompt, known } = input;
+  if (typeof identity !== "string" || !identity || identity.length > 4096 ||
+      typeof known !== "string" || known.length > 80 ||
+      (op === "sync" && (typeof prompt !== "string" || !prompt.trim() || prompt.length > 16000)))
+    throw new Error("题目过长或标识不完整");
+  let choices;
+  if (op==="sync" && input.choices) {
+    const {token,size,multi,selected,ready}=input.choices;
+    if (!uuid.test(token) || !Number.isInteger(size) || size<1 || size>26 ||
+        typeof multi!=="boolean" || typeof ready!=="boolean" || !Array.isArray(selected) ||
+        selected.length>(multi?size:1) || !selected.every(i=>Number.isInteger(i) && i>=0 && i<size))
+      throw new Error("选项状态无效");
+    choices={token,size,multi,selected,ready};
+  }
+  let writing;
+  if(op==="sync" && input.writing) {
+    const {token,text,kind,ready}=input.writing;
+    if(!uuid.test(token) || !["text","thinking"].includes(kind) || typeof text!=="string" ||
+       text.length>16000 || typeof ready!=="boolean") throw Error("答案状态无效");
+    writing={token,text,kind,ready};
+  }
+  let feedback;
+  if (op==="sync" && input.feedback) {
+    const {id,revision,phase,next,text}=input.feedback;
+    if (!uuid.test(id) || !uuid.test(revision) || !["waiting","streaming","done","error","advancing"].includes(phase) ||
+        (next!==undefined && !uuid.test(next)) || (text!==undefined && (typeof text!=="string" || text.length>48000)))
+      throw new Error("反馈格式无效");
+    feedback={id,revision,phase,next,text};
+  }
+  return { owner, op, launch: op === "sync" && input.launch === true,
+    key: pageKey(identity), known, figureId:input.figureId || "",
+    ...(op === "sync" && uuid.test(input.watch) ? {watch:input.watch} : {}),
+    ...(op === "sync" ? { prompt,choices,feedback,writing } : {}) };
+}
+
+function exchange(link, message) {
+  return new Promise((resolve, reject) => {
+    const socket = net.createConnection(link.port, "127.0.0.1");
+    const fail = () => { socket.destroy(); reject(new Error(offline)); };
+    let buffer = "";
+    socket.setTimeout(message.op==="notes" ? 20000 : 5000, fail);
+    socket.on("connect", () => socket.write(JSON.stringify({ ...message, ticket: link.ticket }) + "\n"));
+    socket.on("error", fail);
+    socket.on("end", fail);
+    socket.setEncoding("utf8");
+    socket.on("data", part => {
+      buffer += part;
+      if (buffer.length > 6000000) return fail();
+      if (!buffer.endsWith("\n")) return;
+      socket.destroy();
+      try { resolve(JSON.parse(buffer)); } catch { fail(); }
+    });
+  });
+}
+
+function activate(ctx) {
+  const notes = new Notes(ctx);
+  const ask = new PictureAsk(ctx);
+  const pair = ctx.dataDirectory && path.join(ctx.dataDirectory,"wireless.json");
+  const paired = pair && existsSync(pair);
+  let remote;
+  const adb = [process.env.ANDROID_HOME, process.env.ANDROID_SDK_ROOT,
+    process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Android", "Sdk")]
+    .filter(Boolean).map(dir => path.join(dir,"platform-tools", process.platform === "win32" ? "adb.exe" : "adb"))
+    .find(file => path.isAbsolute(file) && existsSync(file)) || "adb";
+  const call = async (...args) => (await run(adb,args,{ windowsHide: true, timeout: 5000, maxBuffer: 16384 })).stdout.trim();
+  let link, serial, disposed = false;
+  let selected;
+  async function figure(input) {
+    const key=pageKey(input.identity);
+    if (!ctx.dataDirectory && input.src===undefined) return {};
+    const folder=path.join(ctx.dataDirectory,"figures");
+    const file=path.join(folder,key+".json");
+    let src=input.src;
+    if (src===undefined) {
+      try { src=JSON.parse(await readFile(file,"utf8")); }
+      catch(error) { if (error.code!=="ENOENT") throw error; }
+    }
+    const image=src==null ? src : picture(src);
+    if (input.src!==undefined) {
+      await mkdir(folder,{recursive:true});
+      await writeFile(file+".tmp",JSON.stringify(src));
+      await rename(file+".tmp",file);
+    }
+    selected={key,image};
+    return {image};
+  }
+  let queue = Promise.resolve();
+  async function disconnect() {
+    const old = link;
+    link = undefined;
+    if (old) await call("-s",old.serial,"forward","--remove","tcp:"+old.port).catch(() => {});
+  }
+  async function connect(launch) {
+    const device = await call("-d","get-serialno");
+    if (!device || device === "unknown" || (serial && serial !== device)) throw new Error(offline);
+    // Only a user-initiated opening may bring the app forward. Never steal focus on a retry.
+    if (launch) await call("-s",device,"shell","am","start","-W","-n",pkg+"/.MainActivity");
+    const ticket = await call("-s",device,"shell","run-as",pkg,"cat","files/pad-link");
+    if (!uuid.test(ticket) || disposed) throw new Error(offline);
+    const port = Number(await call("-s",device,"forward","tcp:0","localabstract:lhpad-"+ticket));
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(offline);
+    serial = device;
+    link = { serial, port, ticket };
+  }
+  async function transfer(message,usb,identity) {
+    if (disposed) throw new Error("联动已退出");
+    if (message.op==="sync") Object.assign(message,await notes.folders(identity));
+    if (message.op==="end" && ask.owner===message.owner) ask.clear();
+    const offer=ask.offer(message);
+    if (offer) message.ask=offer;
+    if (message.figureId) {
+      if (selected?.key!==message.key || selected.image?.id!==message.figureId)
+        throw new Error("题图已更换，请重新打开手写侧栏");
+      if (message.op==="sync") message.figure=selected.image.src.split(",")[1];
+    }
+    let reply;
+    if (paired && !usb) {
+      if (link) await disconnect();
+      remote ??= new Wireless(JSON.parse(readFileSync(pair,"utf8")),
+        ctx.events && (event => ctx.events.emit("ink",event)));
+      try { reply = await remote.exchange(message); }
+      finally { if (message.op==="end") { remote.close();remote=undefined;serial=undefined; } }
+    } else {
+      remote?.close();
+      remote=undefined;
+      if (message.op === "end" && !link) { serial = undefined; return { ended: true }; }
+      try {
+        if (!link) await connect(message.launch);
+        if (disposed) throw new Error(offline);
+        if (link.figureId===message.figureId) delete message.figure;
+        reply = await exchange(link,message);
+        if (message.op==="notes") link.figureId=undefined;
+        if (message.op==="sync") link.figureId=reply.error ? undefined : reply.figureId;
+      } catch {
+        await disconnect();
+        throw new Error(offline);
+      } finally {
+        if (message.op === "end") { await disconnect(); serial = undefined; }
+      }
+    }
+    if (reply.error) throw new Error(String(reply.error));
+    if (message.op==="notes") return reply;
+    if (message.op==="receipt") return {ended:true};
+    if (reply.roles) {
+      const {draft,final,discarded}=reply.roles;
+      if (![draft,final,discarded].every(n=>Number.isSafeInteger(n) && n>=0) ||
+          draft+final+discarded!==reply.count)
+        throw new Error("手写分类与笔数不一致，请重新同步");
+    }
+    if (message.op!=="end" && (reply.figureId||"")!==message.figureId)
+      throw new Error("题图未同步，请检查平板版本并重试");
+    if (message.op !== "end" && (reply.key !== message.key || !Number.isSafeInteger(reply.count) ||
+        reply.count < 0 || typeof reply.version !== "string" || !reply.version ||
+        (reply.count && message.known !== reply.version && !(message.op==="sync" && reply.svg) &&
+          !/^iVBORw0KGgo[A-Za-z0-9+/=]+$/.test(reply.png))))
+      throw new Error("手写稿不完整，请重新连接");
+    if (offer && !disposed) {
+      reply.askBusy=ask.receive(reply.ask,identity,message.prompt);
+      delete reply.ask;
+    }
+    return reply;
+  }
+  const unregister = ctx.handle("exchange", input => {
+    if (input?.op==="status") return Promise.resolve({paired:!!paired});
+    const next = queue.then(() => {
+      if (["notes","note","library","saveNote"].includes(input?.op)) {
+        if (input.op==="notes" && !uuid.test(input.owner)) throw Error("笔记连接无效");
+        return notes.run(input,message=>transfer(message,input.usb===true));
+      }
+      return input?.op==="figure" ? figure(input) : transfer(request(input),input.usb===true,input.identity);
+    });
+    queue = next.catch(() => {});
+    return next;
+  });
+  return () => { disposed = true; ask.clear(); unregister(); return queue.then(()=>{remote?.close();return disconnect();}); };
+}
+
+module.exports = { activate };
