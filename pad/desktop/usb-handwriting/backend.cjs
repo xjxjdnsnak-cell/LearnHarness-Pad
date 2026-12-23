@@ -98,8 +98,9 @@ function activate(ctx) {
   const paired = pair && existsSync(pair);
   const lan=pair && new Lan(ctx.dataDirectory,ctx.events && (event=>ctx.events.emit("ink",event)));
   const roam=pair && new Roam(ctx.dataDirectory,ctx.events && (event=>ctx.events.emit("ink",event)));
+  const ir=pair && new (require("./iroh.cjs").IrohHost)(ctx.dataDirectory,ctx.events && (event=>ctx.events.emit("ink",event)));
   const status=()=>({...lan?.status(),...roam?.status(),auto:!!lan?.config.auto,
-    paired:!!(paired || lan?.config.local || lan?.config.auto),wide:!!paired});
+    paired:!!(paired || lan?.config.local || lan?.config.auto),wide:!!paired,...ir?.status()});
   let remote;
   const adb = [process.env.ANDROID_HOME, process.env.ANDROID_SDK_ROOT,
     process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Android", "Sdk")]
@@ -157,7 +158,10 @@ function activate(ctx) {
       if (message.op==="sync") message.figure=selected.image.src.split(",")[1];
     }
     let reply;
-    if(lan?.config.auto && !usb) {
+    if(ir?.cfg.enabled && !usb) {
+      if(link) await disconnect();
+      reply=await ir.exchange(message);
+    } else if(lan?.config.auto && !usb) {
       if(link) await disconnect();
       reply=await roam.exchange(message);
     } else if(lan?.config.local && !usb) {
@@ -215,12 +219,27 @@ function activate(ctx) {
   const unregister = ctx.handle("exchange", input => {
     const next = queue.then(async () => {
       if(input?.op==="status") {
-        if(lan?.config.auto && roam.paired) await roam.start();
+        if(ir?.cfg.enabled) void ir.start().catch(()=>{});
+        else if(lan?.config.auto && roam.paired) await roam.start();
         else if(lan?.config.local && lan.config.device) await lan.start();
         return status();
       }
       if(input?.op==="lan" && lan) {
         switch(input.action) {
+          case "irohInvite": {
+            lan.cancel();roam.cancel();
+            const qr=await ir.invite();
+            return {...status(),qr};
+          }
+          case "irohOn":
+            ir.mode(true);
+            lan.stop();roam.stop();remote?.close();remote=undefined;
+            await ir.start();
+            break;
+          case "irohOff":
+          case "irohForget":
+            ir.mode(false,input.action==="irohForget");
+            break;
           case "cross": {
             lan.cancel();
             const qr=await roam.invite(input.url);
@@ -233,13 +252,18 @@ function activate(ctx) {
             if(link) await disconnect();
             return {...status(),...await lan.inviteCode(),paired:true};
           case "confirm":
+            if(ir.invitation){
+              ir.confirm(input.code);
+              lan.stop();roam.stop();remote?.close();remote=undefined;
+              break;
+            }
             if(!roam.offer){lan.confirm(input.code);break;}
             await roam.confirm(input.code);
             lan.stop();
             remote?.close();remote=undefined;
             lan.save({...lan.config,auto:true,local:false});
             break;
-          case "cancel": lan.cancel();roam.cancel();break;
+          case "cancel": ir.cancel(); lan.cancel();roam.cancel();break;
           case "auto":
             if(!roam.paired) throw Error("请先扫码配对");
             lan.stop();
@@ -274,14 +298,14 @@ function activate(ctx) {
       }
       if(input?.op==="end" && input.panelClosed) {
         try {return await transfer(request(input),input.usb===true,input.identity);}
-          finally {lan?.stop();roam?.stop();}
+          finally {ir?.stop();lan?.stop();roam?.stop();}
       }
       return input?.op==="figure" ? figure(input) : transfer(request(input),input.usb===true,input.identity);
     });
     queue = next.catch(() => {});
     return next;
   });
-  return () => { disposed = true; ask.clear(); unregister(); return queue.then(()=>{lan?.stop();roam?.stop();remote?.close();return disconnect();}); };
+  return () => { disposed = true; ask.clear(); unregister(); return queue.then(()=>{ir?.stop();lan?.stop();roam?.stop();remote?.close();return disconnect();}); };
 }
 
 module.exports = { activate };

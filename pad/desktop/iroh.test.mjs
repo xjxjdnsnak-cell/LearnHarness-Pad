@@ -1,0 +1,37 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {mkdtempSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {IrohHost} from "./usb-handwriting/iroh.cjs";
+
+test("iroh needs a matching invitation and confirmation, then pins the peer across restarts",async t=>{
+  const dir=mkdtempSync(join(tmpdir(),"lh-iroh-"));
+  const host=new IrohHost(dir,()=>{});
+  t.after(()=>{host.stop();rmSync(dir,{recursive:true,force:true});});
+  host.start=async()=>"test-ticket";
+  const writes=[];
+  host.write=(...args)=>writes.push(args);
+  await host.invite();
+  const packet={token:host.invitation.token,code:"123456"};
+  host.receive({cid:"bad",peer:"other",packet:{...packet,token:"invalid"}});
+  assert.equal(host.status().code,undefined);
+  host.receive({cid:"one",peer:"device",packet});
+  assert.throws(()=>host.confirm("123457"));
+  assert.equal(host.status().experimental,false);
+  host.confirm(packet.code);
+  assert.equal(host.invitation,null);
+  const second=new IrohHost(dir,()=>{});
+  t.after(()=>second.stop());
+  second.write=host.write;
+  second.receive({cid:"two",peer:"other",packet:{}});
+  assert.deepEqual(writes.at(-1),["two",null]);
+  second.receive({cid:"three",peer:"device",packet:{}});
+  assert.equal(writes.at(-1)[2],true);
+  second.receive({cid:"three",route:"ipv6",packet:{hello:second.session,push:true}});
+  assert.equal(second.status().route,"iroh IPv6");
+  second.receive({cid:"three",route:"unknown",packet:{pong:second.channel.probe,route:"relay"}});
+  assert.equal(second.status().route,"加密中继");
+  second.mode(false,true);
+  assert.equal(new IrohHost(dir).status().iroh,false);
+});

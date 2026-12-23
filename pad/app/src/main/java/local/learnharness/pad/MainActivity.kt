@@ -126,7 +126,7 @@ private fun QuestionStrip(board: InkBoard, pane: QuestionPane, select: (Question
                 feedback.request != null -> "正在切题 · 请抬笔"
                 reply != null -> reply.label
                 link.answers.accepted -> "电脑已接收 · 等待反馈"
-                link.transport=="无线" -> (if(link.wireless.local || link.wireless.roaming) link.wireless.status else "无线 已直连") + link.wireless.latency.let { if(it>=0) " · $it ms" else "" } + " · 本题手写"
+                link.transport=="无线" -> (if(link.wireless.local || link.wireless.roaming || link.wireless.experimental) link.wireless.status else "无线 已直连") + link.wireless.latency.let { if(it>=0) " · $it ms" else "" } + " · 本题手写"
                 else -> "${link.transport} 已连接 · 本题手写"
             }, color = if (link.connected) pine else Color(0xff99520e),
                 fontWeight = FontWeight.Bold, fontSize = 14.sp)
