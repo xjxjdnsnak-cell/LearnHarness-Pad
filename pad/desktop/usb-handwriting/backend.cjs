@@ -4,6 +4,7 @@ const { createHash } = require("node:crypto");
 const { existsSync, readFileSync } = require("node:fs");
 const { mkdir, readFile, writeFile, rename } = require("node:fs/promises");
 const { Wireless } = require("./wireless.cjs");
+const { Lan } = require("./lan.cjs");
 const { PictureAsk } = require("./ask.cjs");
 const { Notes } = require("./notes.cjs");
 const path = require("node:path");
@@ -94,6 +95,8 @@ function activate(ctx) {
   const ask = new PictureAsk(ctx);
   const pair = ctx.dataDirectory && path.join(ctx.dataDirectory,"wireless.json");
   const paired = pair && existsSync(pair);
+  const lan=pair && new Lan(ctx.dataDirectory,ctx.events && (event=>ctx.events.emit("ink",event)));
+  const status=()=>({...lan?.status(),paired:!!(paired || lan?.config.local),wide:!!paired});
   let remote;
   const adb = [process.env.ANDROID_HOME, process.env.ANDROID_SDK_ROOT,
     process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Android", "Sdk")]
@@ -151,7 +154,13 @@ function activate(ctx) {
       if (message.op==="sync") message.figure=selected.image.src.split(",")[1];
     }
     let reply;
-    if (paired && !usb) {
+    if(lan?.config.local && !usb) {
+      if(link) await disconnect();
+      remote?.close();
+      remote=undefined;
+      if(message.op==="end" && !lan.channel) return {ended:true};
+      reply=await lan.exchange(message);
+    } else if (paired && !usb) {
       if (link) await disconnect();
       remote ??= new Wireless(JSON.parse(readFileSync(pair,"utf8")),
         ctx.events && (event => ctx.events.emit("ink",event)));
@@ -198,18 +207,49 @@ function activate(ctx) {
     return reply;
   }
   const unregister = ctx.handle("exchange", input => {
-    if (input?.op==="status") return Promise.resolve({paired:!!paired});
-    const next = queue.then(() => {
+    const next = queue.then(async () => {
+      if(input?.op==="status") {
+        if(lan?.config.local && lan.config.device) await lan.start();
+        return status();
+      }
+      if(input?.op==="lan" && lan) {
+        switch(input.action) {
+          case "invite":
+            remote?.close();remote=undefined;
+            if(link) await disconnect();
+            return {...status(),...await lan.inviteCode(),paired:true};
+          case "confirm": lan.confirm(input.code); break;
+          case "cancel": lan.cancel(); break;
+          case "forget":
+            lan.stop();
+            lan.save({local:true});
+            break;
+          case "mode":
+            if(input.local ? !lan.config.device : !paired) throw Error("此方式尚未配对");
+            remote?.close();remote=undefined;
+            lan.stop();
+            lan.save({...lan.config,local:!!input.local});
+            if(input.local) await lan.start();
+            break;
+          case "poll": break;
+          default: throw Error("不支持的配对操作");
+        }
+        return status();
+      }
       if (["notes","note","library","saveNote"].includes(input?.op)) {
         if (input.op==="notes" && !uuid.test(input.owner)) throw Error("笔记连接无效");
         return notes.run(input,message=>transfer(message,input.usb===true));
+      }
+      if(input?.op==="end" && input.panelClosed) {
+        try {return await transfer(request(input),input.usb===true,input.identity);}
+        finally {lan?.stop();}
       }
       return input?.op==="figure" ? figure(input) : transfer(request(input),input.usb===true,input.identity);
     });
     queue = next.catch(() => {});
     return next;
   });
-  return () => { disposed = true; ask.clear(); unregister(); return queue.then(()=>{remote?.close();return disconnect();}); };
+  return () => { disposed = true; ask.clear(); unregister(); return queue.then(()=>{lan?.stop();remote?.close();return disconnect();}); };
 }
 
 module.exports = { activate };

@@ -90,6 +90,7 @@ class Wireless {
     this.socket=null;
   }
   connect() {
+    if(this.pair.local) return;
     if (this.socket || this.direct) return;
     const {url,token,ca}=this.pair;
     if (!url.startsWith("wss://")) throw new Error("请重新配对");
@@ -137,7 +138,7 @@ class Wireless {
       clearTimeout(this.watchdog);
       const socket=this.socket;
       this.socket=null;
-      socket.close();
+      socket?.close();
       const probe=()=>{
         if(this.session!==session) return;
         if(this.probe && Date.now()-this.probe>10000) return this.close();

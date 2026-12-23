@@ -13,9 +13,16 @@
   background: #115e53; color: white; border-color: transparent;
 }
 .lh-usb-panel {
+  overflow-y:auto;
   display: flex; flex-direction: column; gap: 14px; padding: 16px;
   font-size: 14px; line-height: 1.6; height: 100%; box-sizing: border-box;
 }
+.lh-local-row { display:flex; gap:10px; align-items:center; color:inherit; font-size:12px; }
+.lh-local-pair { padding:12px; border:1px solid #83b5a8; border-radius:12px; text-align:center; font-size:13px; }
+.lh-local-code { background:white center / contain no-repeat; width:min(100%,280px); aspect-ratio:1; margin:10px auto; }
+.lh-local-pair button { margin:6px 3px 0; }
+.lh-local-pair button:first-of-type { background:#115e53; color:white; }
+.lh-local-pair [hidden],.lh-local-pair[hidden] { display:none; }
 .lh-usb-panel header { display:flex; align-items:center; justify-content:space-between; gap: 8px; }
 .lh-usb-panel p { overflow-wrap:anywhere; white-space:pre-wrap; overflow:auto; max-height:25%; }
 .lh-usb-panel > div {

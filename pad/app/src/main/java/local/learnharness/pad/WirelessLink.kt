@@ -35,12 +35,11 @@ internal class StrokeDelta {
     }
 }
 
-private class Pairing(json: JSONObject) {
-    private val key = SecretKeySpec(json.getString("key").chunked(2).map { it.toInt(16).toByte() }.toByteArray(),"AES")
+private class Pairing(json: JSONObject) : PacketCipher(json) {
     val request = Request.Builder().url(json.getString("url")).header("Authorization","Bearer "+json.getString("token")).build()
     val client: OkHttpClient
     init {
-        require(request.isHttps && key.encoded.size == 32)
+        require(request.isHttps)
         val cert = CertificateFactory.getInstance("X.509").generateCertificate(json.getString("ca").byteInputStream())
         val store = KeyStore.getInstance(KeyStore.getDefaultType())
         store.load(null)
@@ -55,6 +54,11 @@ private class Pairing(json: JSONObject) {
             .pingInterval(20,TimeUnit.SECONDS).build()
     }
 
+}
+
+internal open class PacketCipher(json: JSONObject) {
+    private val key = SecretKeySpec(json.getString("key").chunked(2).map { it.toInt(16).toByte() }.toByteArray(),"AES")
+    init { require(key.encoded.size==32) }
     fun open(bytes: ByteString, signal: Boolean=false): JSONObject {
         require(bytes.size in 29..1_200_000)
         val data = bytes.toByteArray()
@@ -80,23 +84,32 @@ internal class WirelessLink(private val context: Context,
     private val file = File(context.filesDir,"wireless.json")
     private val main = Handler(Looper.getMainLooper())
     private val prefs = context.getSharedPreferences("relay",Context.MODE_PRIVATE)
-    var paired by mutableStateOf(file.isFile)
+    val lan=LanClient(context,exchange,disconnected)
+    var local by mutableStateOf(prefs.getBoolean("local",false))
         private set
+    var wide by mutableStateOf(file.isFile)
+        private set
+    val paired get()=if(local) lan.paired else wide
     var enabled by mutableStateOf(prefs.getBoolean("enabled",true))
         private set
-    var status by mutableStateOf("未连接")
-        private set
+    private var publicStatus by mutableStateOf("未连接")
+    var status: String
+        get()=if(local) lan.status else publicStatus
+        private set(value) { publicStatus=value }
+    private var publicLatency by mutableIntStateOf(-1)
+    var latency: Int
+        get()=if(local) lan.latency else publicLatency
+        private set(value) { publicLatency=value }
     private var config: Pairing? = null
     private var foreground = false
     private var delay = 1000L
     @Volatile private var socket: WebSocket? = null
     @Volatile private var peer: DirectPeer? = null
-    var latency by mutableIntStateOf(-1)
-        private set
     private val retry = Runnable { connect() }
     val live = LiveInk()
 
     fun watch(msg: JSONObject) {
+        if(local) return lan.watch(msg,live)
         val target = peer ?: return
         val pair = config ?: return
         val session = msg.getString("session")
@@ -110,14 +123,15 @@ internal class WirelessLink(private val context: Context,
 
     fun resume() {
         foreground = true
-        paired = file.isFile
-        if (paired && enabled) connect()
+        wide = file.isFile
+        if (enabled) connect()
     }
     fun pause() {
         foreground = false
         disconnect()
     }
     private fun disconnect() {
+        lan.stop()
         peer?.close()
         peer=null
         latency=-1
@@ -136,9 +150,20 @@ internal class WirelessLink(private val context: Context,
     }
     fun forget() {
         disconnect()
+        if(local) return lan.forget()
         config = null
-        paired = !file.delete() && file.exists()
+        wide = !file.delete() && file.exists()
         if (paired) status = "解除失败"
+    }
+    fun useLocal(on:Boolean,scan:String?=null) {
+        disconnect()
+        if(scan!=null) try { lan.scan(scan) } catch(e:Exception) {
+            if(enabled) connect()
+            throw e
+        }
+        local=on
+        prefs.edit().putBoolean("local",on).apply()
+        toggle(true)
     }
     private fun retryDirect() {
         val backoff=delay
@@ -149,6 +174,7 @@ internal class WirelessLink(private val context: Context,
         delay=(backoff*2).coerceAtMost(12000L)
     }
     private fun connect() {
+        if(local) { if(foreground && enabled) lan.start();return }
         if (!foreground || !enabled || !paired || socket != null) return
         status = "正在连接"
         val pair = config ?: runCatching { Pairing(JSONObject(file.readText())) }.getOrElse {

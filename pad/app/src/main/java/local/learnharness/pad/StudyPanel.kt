@@ -45,12 +45,13 @@ internal fun StartGuide(b:InkBoard) {
     val relay=link.wireless
     if(d.help) {
         AlertDialog(onDismissRequest={d.help=false},title={Text("连接电脑学习")},text={
-            Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                Text("无线 · "+when { !relay.paired -> "尚未配对，可先使用 USB"; !relay.enabled -> "已关闭"; else -> relay.status })
+            Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                PairControls(relay)
+                if(!relay.local && relay.wide) Text("跨网 · "+if(relay.enabled) relay.status else "已关闭")
                 Text("USB · 等待电脑端手写插件连接")
                 Text("在电脑打开 LearnHarness，进入一道可作答的题目，点击「手写」。使用 USB 时请连接数据线并授权调试。")
                 if(relay.paired && !relay.enabled) TextButton(onClick={relay.toggle(true)}){Text("开启无线连接")}
-                Text("保持平板在前台。若仍未收到题目，请检查电脑端手写插件版本和配对。",fontSize=14.sp)
+                Text("保持平板在前台。局域网模式不会自动改用跨网连接。若连不上，请检查两端网络、热点隔离和电脑防火墙。",fontSize=14.sp)
             }
         },confirmButton={TextButton(onClick={d.help=false}){Text("返回画布")}})
     } else if(d.welcome && !b.libraryOpen && b.draft==null) {
