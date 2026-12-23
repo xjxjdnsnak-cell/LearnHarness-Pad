@@ -102,7 +102,7 @@ internal class WrittenAnswer(private val prefs:SharedPreferences) {
 }
 
 @Composable
-internal fun AnswerDock(b:InkBoard, reviewingPrevious:Boolean, returnToQuestion:()->Unit) {
+internal fun AnswerDock(b:InkBoard, reviewingPrevious:Boolean, compact:Boolean=false, returnToQuestion:()->Unit) {
     val link=b.link
     val w=link.written
     val choices=link.answers.choices
@@ -138,7 +138,7 @@ internal fun AnswerDock(b:InkBoard, reviewingPrevious:Boolean, returnToQuestion:
         }
     }
     Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
-        TextButton(onClick={b.desk.open(Side.PREVIEW)}) { Text("预览稿") }
+        if(!compact) TextButton(onClick={b.desk.open(Side.PREVIEW)}) { Text("预览稿") }
         when {
             choices!=null -> Box(Modifier.weight(1f)) { AnswerBar(link,b.saveLabel=="已存本机") }
             w.kind.isNotEmpty() -> {

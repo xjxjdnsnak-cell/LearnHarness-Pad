@@ -5,6 +5,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
 import androidx.ink.authoring.InProgressStrokeId
+import androidx.ink.strokes.StrokeInput
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ArrayBlockingQueue
@@ -17,9 +18,15 @@ private fun coord(value: Float) = round(value.toDouble()*100)/100
 
 internal fun encodeLines(lines: Map<Long,Line>): JSONArray {
     val add = JSONArray()
+    val point = StrokeInput()
     for ((id,line) in lines) {
         val points = JSONArray()
-        for (p in line.dots()) { points.put(coord(p.x)); points.put(coord(p.y)) }
+        val inputs = line.stroke.inputs
+        for (i in 0 until inputs.size) {
+            inputs.populate(i, point)
+            points.put(coord(point.x))
+            points.put(coord(point.y))
+        }
         add.put(JSONArray().put(id).put(line.displayStroke.brush.colorIntArgb)
             .put(line.stroke.brush.size.toDouble()).put(points))
     }

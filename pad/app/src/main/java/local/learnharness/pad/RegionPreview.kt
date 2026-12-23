@@ -101,7 +101,10 @@ internal fun ColumnScope.AnswerPanel(chat: PictureChat, link: PadLink) {
             "error" -> chat.error
             else -> "回答完成 · 可继续追问"
         },color=if (chat.error.isEmpty()) green else Color(0xffa1392e),fontWeight=FontWeight.Bold)
-        Text(chat.question,color=subtle,maxLines=2)
+        var expanded by remember(chat.question){mutableStateOf(false)}
+        Text(chat.question,Modifier.fillMaxWidth().clip(corner).background(Color(0xffeff5f3))
+            .clickable {expanded=!expanded}.padding(12.dp),color=subtle,maxLines=if(expanded)6 else 2,
+            overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         if (chat.answer.isNotEmpty()) key(chat.question) { QuestionMarkdown(chat.answer,980) }
     }
 }

@@ -8,6 +8,7 @@ data class Edit<T>(val added: Map<Long, T> = emptyMap(), val removed: Map<Long, 
 class History<T>(initial: Map<Long, T> = emptyMap()) {
     private val items = initial.toSortedMap()
     val visible: Map<Long, T> get() = items
+    fun after(id:Long):Map<Long,T> = items.tailMap(id+1)
     private val past = ArrayDeque<Edit<T>>()
     private val future = ArrayDeque<Edit<T>>()
     val canUndo get() = past.isNotEmpty()
