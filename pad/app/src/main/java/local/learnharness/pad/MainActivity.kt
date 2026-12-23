@@ -2,7 +2,6 @@ package local.learnharness.pad
 
 import android.os.Bundle
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -52,36 +51,55 @@ class MainActivity : ComponentActivity() {
         board = InkBoard(this)
         setContent {
             MaterialTheme(colorScheme = lightColorScheme(primary = pine, surface = Color.White, onSurface = ink,
-                secondaryContainer = mint, onSecondaryContainer = pine)) {
+                secondaryContainer = mint, onSecondaryContainer = pine, surfaceContainerHigh = Color.White,
+                surfaceContainer = Color(0xfff4f7f6), outline = Color(0xff82938f), outlineVariant = rule,
+                onSurfaceVariant = muted, error = Color(0xff9e473c)),
+                shapes = Shapes(small=RoundedCornerShape(8.dp),medium=curve,large=RoundedCornerShape(16.dp),extraLarge=RoundedCornerShape(18.dp)),
+                typography = Typography(bodyLarge=androidx.compose.ui.text.TextStyle(fontSize=16.sp,lineHeight=25.sp),
+                    bodyMedium=androidx.compose.ui.text.TextStyle(fontSize=14.sp,lineHeight=22.sp))) {
                 val cfg=androidx.compose.ui.platform.LocalConfiguration.current
                 val overlay=cfg.screenWidthDp<740 || cfg.screenHeightDp>cfg.screenWidthDp
                 Box(Modifier.fillMaxSize().background(Color.White).safeDrawingPadding().imePadding()) {
-                Row(Modifier.fillMaxSize()) {
-                Column(Modifier.weight(1f).fillMaxHeight()) {
-                    if (!board.options.bottom) Toolbar(board)
-                    if (board.math.opened && !board.options.bottom && board.capture == null) MathStrip(board)
-                    val link = board.link
-                    val reply = link.quotes.snapshot ?: link.feedback.current
-                    var pane by remember(board.pageId,link.prompt,reply?.id) {
-                        mutableStateOf(if (reply == null) QuestionPane.PROMPT else QuestionPane.FEEDBACK)
+                Column(Modifier.fillMaxSize()) {
+                if(!board.options.bottom) Toolbar(board)
+                Row(Modifier.fillMaxWidth().weight(1f)) {
+                val link=board.link
+                val reply=link.quotes.snapshot ?: link.feedback.current
+                var pane by remember(board.pageId,link.prompt,reply?.id) {
+                    mutableStateOf(if(reply==null) QuestionPane.PROMPT else QuestionPane.FEEDBACK)
+                }
+                val previous=pane==QuestionPane.FEEDBACK && reply==null && link.feedback.previous!=null
+                val study=link.prompt.isNotEmpty()
+                val side=study && cfg.screenWidthDp>=740 && (board.desk.side==null || overlay)
+                val split=side && pane!=QuestionPane.CLOSED
+                val choicesInRail=split && link.answers.choices!=null && !previous
+                if(split) {
+                    Column(Modifier.width((cfg.screenWidthDp*.31f).coerceIn(320f,440f).dp)
+                        .fillMaxHeight().background(Color(0xfff6f9f8))) {
+                        Box(Modifier.weight(1f)) { QuestionStrip(board,pane,true) { pane=it } }
+                        if(choicesInRail) AnswerDock(board,false,true) { pane=QuestionPane.PROMPT }
                     }
-                    val previous = pane == QuestionPane.FEEDBACK && reply == null && link.feedback.previous != null
-                    if (link.prompt.isNotEmpty()) QuestionStrip(board,pane) { pane=it }
+                    VerticalDivider(color=rule)
+                }
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    if (board.math.opened && !board.options.bottom && board.capture == null) MathStrip(board)
+                    if(study && !side && (board.desk.side==null || overlay)) QuestionStrip(board,pane,false) { pane=it }
                     board.currentNote?.let { NoteHeader(board,it) }
                     HorizontalDivider(color = rule)
                     AndroidView(factory = { board }, modifier = Modifier.fillMaxWidth().weight(1f)
                         .onGloballyPositioned { board.alignPaper(it.positionInWindow().y.roundToInt()) })
-                    if(link.prompt.isNotEmpty()) AnswerDock(board,previous) { pane=QuestionPane.PROMPT }
+                    if(study && !choicesInRail) AnswerDock(board,previous) { pane=QuestionPane.PROMPT }
                     HorizontalDivider(color = rule)
                     if (board.math.opened && board.options.bottom && board.capture == null) MathStrip(board)
-                    if (board.options.bottom) Toolbar(board)
                     if (board.selection.items.isNotEmpty()) SelectedTools(board)
-                    Footer(board)
+                    Footer(board,side && !split) { pane=if(reply==null) QuestionPane.PROMPT else QuestionPane.FEEDBACK }
                     Panels(board)
                     NoteDialogs(board)
                     StartGuide(board)
                 }
                 if(!overlay) StudyPanel(board)
+                }
+                if(board.options.bottom) Toolbar(board)
                 }
                 if(overlay && board.desk.side!=null) {
                     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.16f)).clickable { board.desk.side=null })
@@ -108,7 +126,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun QuestionStrip(board: InkBoard, pane: QuestionPane, select: (QuestionPane) -> Unit) {
+private fun QuestionStrip(board: InkBoard, pane: QuestionPane, rail:Boolean, select: (QuestionPane) -> Unit) {
     val link = board.link
     val feedback = link.feedback
     val quotes = link.quotes
@@ -118,91 +136,74 @@ private fun QuestionStrip(board: InkBoard, pane: QuestionPane, select: (Question
     val reading = pane == QuestionPane.FEEDBACK
     val focus = LocalFocusManager.current
     var waiting by remember(link.prompt) { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().background(Color(0xfff2f7f5)).padding(horizontal = 16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically,modifier=Modifier.horizontalScroll(rememberScrollState())) {
-            Text(when {
-                waiting -> "请抬笔并等保存完成后再退出"
-                !link.connected -> "连接中断 · 可继续写，重连后同步"
-                feedback.request != null -> "正在切题 · 请抬笔"
-                reply != null -> reply.label
-                link.answers.accepted -> "电脑已接收 · 等待反馈"
-                link.transport=="无线" -> (if(link.wireless.local || link.wireless.roaming || link.wireless.experimental) link.wireless.status else "无线 已直连") + link.wireless.latency.let { if(it>=0) " · $it ms" else "" } + " · 本题手写"
-                else -> "${link.transport} 已连接 · 本题手写"
-            }, color = if (link.connected) pine else Color(0xff99520e),
-                fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            if (board.capture == null) {
-                val prior=reading && reply==null && shown!=null
-                TextButton(onClick={ if(prior) board.copyPrevious() else board.copyPaper() },
-                    enabled=if(prior) board.previous!=null else board.saveLabel=="已存本机") {
-                    Text(if(prior) "保存上一题与讲解" else if(reply!=null) "保存本题与讲解" else "保存本题")
+    var menu by remember { mutableStateOf(false) }
+    val prior=reading && reply==null && shown!=null
+    val typing=WindowInsets.ime.getBottom(LocalDensity.current)>0 && link.written.kind.isNotEmpty()
+    Column(Modifier.fillMaxWidth().background(Color(0xfff6f9f8)).padding(horizontal=if(rail) 14.dp else 8.dp)) {
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
+                TextButton(onClick={select(if(expanded && !rail) QuestionPane.CLOSED else QuestionPane.PROMPT)}) {
+                    Text("题干",color=if(expanded)pine else muted,fontWeight=if(expanded) FontWeight.Bold else FontWeight.Normal)
                 }
-                TextButton(onClick={board.desk.open(Side.NOTES)}) { Text("查笔记") }
-                TextButton(onClick={board.desk.open(Side.HISTORY)}) { Text("本题追问") }
-                if(reply!=null) TextButton(onClick={board.desk.open(Side.FEEDBACK); select(QuestionPane.CLOSED)}) { Text("侧边阅读") }
-            }
-            if (link.hasFigure) TextButton(onClick = { link.locateFigure() }) { Text("定位题图") }
-            TextButton(onClick = { select(if(expanded) QuestionPane.CLOSED else QuestionPane.PROMPT) }) { Text(if (expanded) "收起题目" else "展开题目") }
-            if (shown != null) TextButton(onClick = {
-                if (reply == null && !reading) {
+                if(shown!=null) TextButton(onClick={
                     focus.clearFocus(force=true)
-                    if (board.desk.side == Side.PREVIEW) board.desk.side=null
+                    if(reply==null && board.desk.side==Side.PREVIEW) board.desk.side=null
+                    select(if(reading) QuestionPane.PROMPT else QuestionPane.FEEDBACK)
+                }) { Text(if(reply==null) "上题反馈" else "AI 反馈",color=if(reading)pine else muted,
+                    fontWeight=if(reading)FontWeight.Bold else FontWeight.Normal) }
+                if(link.hasFigure && reply?.next==null) TextButton(onClick=link::locateFigure){Text("题图")}
+            }
+            if(board.capture==null) reply?.next?.let { ticket ->
+                Button(onClick={feedback.advance(ticket)},enabled=link.connected && feedback.request==null,
+                    shape=curve,contentPadding=PaddingValues(horizontal=10.dp)) {Text("下一题")}
+            }
+            Box {
+                Tool("本题操作",Glyph.MORE){menu=true}
+                DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
+                    if(link.hasFigure) DropdownMenuItem(text={Text("定位题图")},onClick={menu=false;link.locateFigure()})
+                    if(board.capture==null) {
+                        DropdownMenuItem(text={Text(if(prior)"保存上一题与讲解" else "存为笔记")},
+                            enabled=if(prior)board.previous!=null else board.saveLabel=="已存本机",
+                            onClick={menu=false;if(prior)board.copyPrevious() else board.copyPaper()})
+                        DropdownMenuItem(text={Text("查笔记")},onClick={menu=false;board.desk.open(Side.NOTES)})
+                        DropdownMenuItem(text={Text("本题追问")},onClick={menu=false;board.desk.open(Side.HISTORY)})
+                        if(!prior) DropdownMenuItem(text={Text("预览稿")},onClick={menu=false;board.desk.open(Side.PREVIEW)})
+                    }
+                    DropdownMenuItem(text={Text("退出联动")},onClick={menu=false;waiting=!link.leave()})
                 }
-                select(when {
-                    !reading -> QuestionPane.FEEDBACK
-                    reply == null -> QuestionPane.PROMPT
-                    else -> QuestionPane.CLOSED
-                })
-            }) {
-                Text(when {
-                    reading -> "收起反馈"
-                    reply != null -> "查看反馈"
-                    else -> "上题反馈"
-                })
             }
-            if (board.capture==null) reply?.next?.let { ticket ->
-                Button(onClick = { feedback.advance(ticket) },enabled = link.connected && feedback.request == null,
-                    shape = curve) { Text("下一题") }
-            }
-            TextButton(onClick = { waiting = !link.leave() }) { Text("退出联动") }
-        }
-        val typing=WindowInsets.ime.getBottom(LocalDensity.current)>0 && link.written.kind.isNotEmpty()
-        if (expanded) key(link.prompt) { QuestionMarkdown(link.prompt,if(typing) 76 else 150,quotes,reply) }
-        if (typing) return@Column
-        if (reading && shown != null) key(shown.id) {
-            Column(Modifier.fillMaxWidth().clip(curve).background(Color.White).padding(horizontal=14.dp,vertical=9.dp)) {
-                if (reply == null) Text("上一题 · AI 反馈",color=pine,fontSize=13.sp,fontWeight=FontWeight.Bold)
-                if (shown.text.isNotBlank()) QuestionMarkdown(shown.text,212,reply?.let { quotes },reply,"feedback")
-                else Text(when (shown.phase) {
-                    "done" -> "这次没有文字讲解。"
-                    "error" -> "未收到完整回复，请在电脑上检查。"
-                    else -> "答案已提交，讲解会显示在这里。"
-                },color=muted,fontSize=15.sp)
+            Tool(if(pane==QuestionPane.CLOSED)"展开题目" else "收起阅读",Glyph.PANE) {
+                select(if(pane==QuestionPane.CLOSED) QuestionPane.PROMPT else QuestionPane.CLOSED)
             }
         }
-        if (board.capture!=null) return@Column
-        QuoteBar(link,expanded || (reading && reply!=null),board::beginCapture)
-
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical=4.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            Text("书写",fontSize=13.sp,color=muted)
-            for (role in listOf(StepRole.DRAFT,StepRole.FINAL)) {
-                val selected = board.writingRole == role
-                val n = if (role == StepRole.DRAFT) board.roles.draft else board.roles.final
-                Text("${role.label} · $n",Modifier.clip(curve).background(if (selected) pine else Color.White)
-                    .clickable { board.writeAs(role) }.padding(horizontal=15.dp,vertical=9.dp),
-                    color=if (selected) Color.White else pine,fontSize=14.sp,fontWeight=FontWeight.Bold)
-            }
-            Text("作废 · ${board.roles.discarded}",fontSize=13.sp,color=Color(0xff9b4938))
-            Text(when {
-                board.roles.discarded>0 -> "作废内容随稿提交，已标明放弃"
-                board.roles.final>0 -> "套索可改标，最终解法优先"
-                else -> "草稿随答案提交 · 套索可改标"
-            },fontSize=12.sp,color=muted)
+        val notice=when{
+            waiting -> "请抬笔并等保存完成后再退出"
+            !link.connected -> "连接中断 · 继续写，重连后同步"
+            feedback.request!=null -> "正在切题 · 请抬笔"
+            prior -> "上一题反馈 · 画布仍属于本题"
+            link.answers.accepted && reply==null -> "已提交 · 等待反馈"
+            reading && reply!=null && reply.phase!="done" -> reply.label
+            else -> ""
         }
+        if(notice.isNotEmpty()) Text(notice,color=if(link.connected)pine else Color(0xff99520e),fontSize=13.sp)
+        HorizontalDivider(color=rule)
+        val limit=if(rail) 2400 else if(typing) 76 else 156
+        if(pane!=QuestionPane.CLOSED) Box((if(rail)Modifier.weight(1f) else Modifier).fillMaxWidth().padding(vertical=8.dp)){
+            if(expanded) key(link.prompt){QuestionMarkdown(link.prompt,limit,quotes,reply)}
+            else if(shown!=null) key(shown.id){
+                if(shown.text.isNotBlank()) QuestionMarkdown(shown.text,limit,reply?.let{quotes},reply,"feedback")
+                else Text(when(shown.phase){"done"->"这次没有文字讲解。";"error"->"请在电脑检查回复。";else->"等待讲解…"},color=muted)
+            }
+        }
+        if(board.capture==null && !typing) QuoteBar(link,expanded||reading && reply!=null,board::beginCapture)
     }
 }
 
 private enum class Glyph(val path: String) {
+    MORE("M4 12h1M11.5 12h1M19 12h1"),
+    PANE("M3 4h18v16H3ZM10 4v16"),
+    LOCK("M5 10h14v11H5ZM8 10V7a4 4 0 0 1 8 0v3M12 14v3"),
+    OPEN("M5 10h14v11H5ZM8 10V7a4 4 0 0 1 8 0M12 14v3"),
     BOOK("M6 3h14v18H6q-3 0-3-3V6q0-3 3-3ZM3 18q0-3 3-3h14M8 3v12M12 7h5M12 10h3"),
     ASK("M9 8a3 3 0 1 1 4.5 2.6Q12 11.5 12 13M12 16v.2M21 11a9 9 0 1 0-15 6.7L5 22l5-2.3A9 9 0 0 0 21 11Z"),
     MATH("M3 20L20 3V20ZM10 17H17V10ZM6 16l2 2M10 12l2 2M14 8l2 2"),
@@ -253,69 +254,77 @@ private fun Separator() = Box(Modifier.padding(horizontal = 7.dp).size(1.dp, 24.
 private fun Toolbar(b: InkBoard) {
     b.capture?.let { RegionToolbar(it,b.link,b::endCapture); return }
     val pens = b.pens
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 6.dp, horizontal = 8.dp)) {
-        val wide = maxWidth >= 846.dp
-        val itemWidth = 52.dp
-        val step = with(LocalDensity.current) { itemWidth.toPx() }
-        var dragging by remember { mutableIntStateOf(-1) }
-        var offset by remember { mutableFloatStateOf(0f) }
-        val scroll = rememberScrollState()
-        val scope = rememberCoroutineScope()
-        val jump = with(LocalDensity.current) { (maxWidth - 112.dp).toPx().coerceAtLeast(step) }
-        Row(Modifier.align(Alignment.Center).horizontalScroll(scroll),
-            verticalAlignment = Alignment.CenterVertically) {
-            Tool("撤销", Glyph.UNDO, enabled = b.canUndo, click = b::undo)
-            Tool("恢复", Glyph.REDO, enabled = b.canRedo, click = b::redo)
-            Separator()
-            pens.pens.forEachIndexed { i, pen ->
-                val active = pens.index == i && pens.mode == Mode.WRITE
-                val moving = dragging == i
-                Column(Modifier.width(itemWidth).height(52.dp).zIndex(if (moving) 1f else 0f)
-                    .offset { IntOffset(if (moving) offset.roundToInt() else 0, 0) }
-                    .clip(curve).background(if (moving) Color(0xffcce4ff) else if (active) mint else Color.White)
-                    .semantics { contentDescription = "第${i+1}支${pen.type.label}"; selected = active }
-                    .pointerInput(pens.pens, i, step) {
-                        detectDragGesturesAfterLongPress(
-                            onDragStart = { dragging = i; offset = 0f },
-                            onDragEnd = {
-                                pens.move(i, (i+(offset/step).roundToInt()).coerceIn(pens.pens.indices))
-                                dragging = -1; offset = 0f
-                            },
-                            onDragCancel = { dragging = -1; offset = 0f },
-                            onDrag = { change, amount -> change.consume(); offset += amount.x })
-                    }
-                    .clickable { if (active) b.panel = Panel.PEN else b.selectPen(i) },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center) {
-                    IconLine(Glyph.valueOf(pen.type.name), if (pen.type == Pen.MARK) ink else Color(pen.rgb))
-                    Spacer(Modifier.height(5.dp))
-                    Box(Modifier.width(27.dp).height((pen.width+2f).coerceIn(3f,8f).dp)
-                        .background(Color(pen.rgb), CircleShape))
+    var overflow by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(horizontal=6.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically) {
+        BoxWithConstraints(Modifier.weight(1f)) {
+            val wide = maxWidth >= 815.dp
+            val showWidth = maxWidth >= 640.dp
+            val itemWidth = 48.dp
+            val step = with(LocalDensity.current) { itemWidth.toPx() }
+            var dragging by remember { mutableIntStateOf(-1) }
+            var offset by remember { mutableFloatStateOf(0f) }
+            val scroll = rememberScrollState()
+            Row(Modifier.horizontalScroll(scroll),
+                verticalAlignment = Alignment.CenterVertically) {
+                Tool("撤销", Glyph.UNDO, enabled = b.canUndo, click = b::undo)
+                Tool("恢复", Glyph.REDO, enabled = b.canRedo, click = b::redo)
+                Tool("橡皮",Glyph.ERASER,pens.mode==Mode.ERASE) {
+                    if(pens.mode==Mode.ERASE) b.panel=Panel.ERASER else b.tool(Mode.ERASE)
                 }
+                Tool("套索",Glyph.LASSO,pens.mode==Mode.LASSO) {
+                    if(pens.mode==Mode.LASSO) b.panel=Panel.SELECT else b.tool(Mode.LASSO)
+                }
+                Separator()
+                pens.pens.forEachIndexed { i, pen ->
+                    val active = pens.index == i && pens.mode == Mode.WRITE
+                    val moving = dragging == i
+                    Column(Modifier.width(itemWidth).height(48.dp).zIndex(if (moving) 1f else 0f)
+                        .offset { IntOffset(if (moving) offset.roundToInt() else 0, 0) }
+                        .clip(curve).background(if (moving) Color(0xffcce4ff) else if (active) mint else Color.White)
+                        .semantics { contentDescription = "第${i+1}支${pen.type.label}"; selected = active }
+                        .pointerInput(pens.pens, i, step) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { dragging = i; offset = 0f },
+                                onDragEnd = {
+                                    pens.move(i, (i+(offset/step).roundToInt()).coerceIn(pens.pens.indices))
+                                    dragging = -1; offset = 0f
+                                },
+                                onDragCancel = { dragging = -1; offset = 0f },
+                                onDrag = { change, amount -> change.consume(); offset += amount.x })
+                        }
+                        .clickable { if (active) b.panel = Panel.PEN else b.selectPen(i) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center) {
+                        IconLine(Glyph.valueOf(pen.type.name), if (pen.type == Pen.MARK) ink else Color(pen.rgb))
+                        Spacer(Modifier.height(5.dp))
+                        Box(Modifier.width(27.dp).height((pen.width+2f).coerceIn(3f,8f).dp)
+                            .background(Color(pen.rgb), CircleShape))
+                    }
+                }
+                if(wide) Tool("新增笔",Glyph.ADD){ b.panel=Panel.ADD }
+                if (showWidth) Text(pens.current.type.label+"  "+pens.current.width,Modifier.padding(horizontal=8.dp),color=muted,fontSize=13.sp)
+                Separator()
+                Tool("数学",Glyph.MATH,active=b.math.opened,label=wide,click=b::toggleMath)
+                if(wide) Tool("纸张",Glyph.PAPER,active=b.paper!=Paper.PLAIN){ b.panel=Panel.PAPER }
             }
-            Tool("新增笔", Glyph.ADD) { b.panel = Panel.ADD }
-            Separator()
-            Tool("橡皮", Glyph.ERASER, pens.mode == Mode.ERASE, label = wide) {
-                if (pens.mode == Mode.ERASE) b.panel = Panel.ERASER else b.tool(Mode.ERASE)
-            }
-            Tool("套索", Glyph.LASSO, pens.mode == Mode.LASSO, label = wide) {
-                if (pens.mode == Mode.LASSO) b.panel = Panel.SELECT else b.tool(Mode.LASSO)
-            }
-            Tool("圈选追问", Glyph.ASK, label = true, click = b::beginCapture)
-            Separator()
-            Tool("数学", Glyph.MATH, active = b.math.opened, label = true, click = b::toggleMath)
-            Tool("纸张", Glyph.PAPER, active = b.paper != Paper.PLAIN) { b.panel = Panel.PAPER }
-            Tool("清空", Glyph.CLEAR, enabled = b.count > 0) { b.panel = Panel.CLEAR }
-            Tool("偏好设置", Glyph.PREFS) { b.panel = Panel.SETTINGS }
         }
-        if (scroll.canScrollBackward) TextButton(
-            onClick={ scope.launch { scroll.animateScrollBy(-jump) } },
-            modifier=Modifier.align(Alignment.CenterStart).background(Color.White)
-        ) { Text("‹ 前面",color=pine) }
-        if (scroll.canScrollForward) TextButton(
-            onClick={ scope.launch { scroll.animateScrollBy(jump) } },
-            modifier=Modifier.align(Alignment.CenterEnd).background(Color.White)
-        ) { Text("更多 ›",color=pine) }
+        Tool(if(b.gesturesLocked)"解锁手势" else "锁定手势",if(b.gesturesLocked)Glyph.LOCK else Glyph.OPEN,
+            active=b.gesturesLocked,click=b::toggleGestureLock)
+        Tool("笔记",Glyph.BOOK,active=b.currentNote!=null){b.libraryOpen=true}
+        Box {
+            Tool("更多工具",Glyph.MORE){overflow=true}
+            DropdownMenu(expanded=overflow,onDismissRequest={overflow=false}){
+                fun open(panel:Panel){overflow=false;b.panel=panel}
+                DropdownMenuItem(text={Text("调整常用笔")},onClick={open(Panel.PEN)})
+                DropdownMenuItem(text={Text("新增笔")},onClick={open(Panel.ADD)})
+                DropdownMenuItem(text={Text("数学工具")},onClick={overflow=false;b.toggleMath()})
+                DropdownMenuItem(text={Text("纸张 · "+b.paper.label)},onClick={open(Panel.PAPER)})
+                DropdownMenuItem(text={Text("偏好设置")},onClick={open(Panel.SETTINGS)})
+                DropdownMenuItem(text={Text(if(b.showStats)"关闭笔检测" else "笔检测")},onClick={overflow=false;b.showStats=!b.showStats})
+                HorizontalDivider()
+                DropdownMenuItem(text={Text("清空画布",color=MaterialTheme.colorScheme.error)},enabled=b.count>0,onClick={open(Panel.CLEAR)})
+            }
+        }
     }
 }
 
@@ -593,10 +602,13 @@ private fun Panels(b: InkBoard) {
                         }
                         Panel.SETTINGS -> {
                             val relay = b.link.wireless
+                            var connections by remember { mutableStateOf(false) }
+                            TextButton(onClick={connections=!connections}) { Text(if(connections)"收起连接设置" else "连接与配对  ›") }
+                            if(connections) {
                             PairControls(relay)
                             if (relay.paired) {
                                 var confirm by remember { mutableStateOf(false) }
-                                Check("无线直连 · " + if (relay.enabled) relay.status else "已关闭",
+                                Check("启用无线连接",
                                     relay.enabled, relay::toggle)
                                 Row {
                                     TextButton(onClick = { if (confirm) relay.forget() else confirm = true }) {
@@ -606,8 +618,9 @@ private fun Panels(b: InkBoard) {
                                 }
                                 HorizontalDivider(color = rule)
                             }
+                            }
                             FeedbackSettings(b)
-                            Text("轻点常用笔两次可编辑，长按拖动可排序。", color = muted, fontSize = 13.sp)
+                            Text("再点当前笔调节参数，长按拖动可排序。", color = muted, fontSize = 13.sp)
                             Check("停笔半秒识别直线与图形",b.math.recognizeHold) { b.math.toggleHold() }
                             Check("工具栏放在底部",o.bottom) { b.configure(o.copy(bottom = it)) }
                             Check("双指轻点撤销",o.undo) { b.configure(o.copy(undo = it)) }
@@ -618,7 +631,7 @@ private fun Panels(b: InkBoard) {
                             Text("按住笔键落笔", Modifier.padding(top = 14.dp), color = pine)
                             Choices(PenButton.entries.map { it.label },o.key.ordinal) { b.configure(o.copy(key = PenButton.entries[it])) }
                             Check("双击笔键切换上一支笔",o.doubleKey) { b.configure(o.copy(doubleKey = it)) }
-                            Text("底栏「锁定手势」可关闭画布上的所有手指操作，手写笔仍可正常使用。", color = muted, fontSize = 13.sp)
+                            Text("点工具栏的锁可停用画布手势，手写笔仍可用。三指轻点无响应时，点工具栏的恢复箭头。", color = muted, fontSize = 13.sp)
                         }
                         Panel.QUICK -> {
                             Row {
@@ -637,7 +650,7 @@ private fun Panels(b: InkBoard) {
 }
 
 @Composable
-private fun Footer(b: InkBoard) {
+private fun Footer(b: InkBoard, reopen:Boolean, open:()->Unit) {
     if (b.showStats) {
         Column(Modifier.fillMaxWidth().background(Color(0xfff3f8f6)).padding(horizontal = 20.dp, vertical = 10.dp)) {
             Text("${android.os.Build.MODEL}  ·  Android ${android.os.Build.VERSION.RELEASE}    /    ${b.stats}",
@@ -645,41 +658,60 @@ private fun Footer(b: InkBoard) {
             Text("压力峰值按每笔记录。倾角或按键为 0 时，可能是设备未上报。", color = muted, fontSize = 12.sp)
         }
     }
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-        val wide = maxWidth >= 640.dp
-        val showHint = maxWidth >= 960.dp
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Tool("笔记", Glyph.BOOK, active = b.currentNote != null, enabled = b.capture == null, label = true) { b.libraryOpen = true }
-            TextButton(onClick=b::toggleGestureLock,shape=curve,
-                colors=ButtonDefaults.textButtonColors(
-                    containerColor=if(b.gesturesLocked) pine else Color.Transparent,
-                    contentColor=if(b.gesturesLocked) Color.White else pine
-                )) { Text(if(b.gesturesLocked) "已锁定 · 解锁" else "锁定手势",maxLines=1) }
-            Separator()
-            Text("${b.saveLabel} · ${b.count} 笔",modifier=Modifier.clickable { b.desk.open(Side.STATUS) }.padding(vertical=12.dp),
-                fontSize=13.sp,color=if("失败" in b.status) Color.Red else muted)
-            if(wide) Text("  "+syncSummary(b),Modifier.clickable { b.desk.open(Side.STATUS) },fontSize=13.sp,color=pine)
-            if(b.link.prompt.isEmpty()) TextButton(onClick={ b.desk.help=true }) { Text("连接电脑") }
-            if (wide && b.link.prompt.isEmpty() && b.link.wireless.paired && b.link.wireless.enabled)
-                Text("  ·  无线${b.link.wireless.status}", fontSize = 13.sp, color = pine)
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=8.dp)) {
+        val narrow=maxWidth<510.dp
+        val wide=maxWidth>=660.dp
+        val study=b.link.prompt.isNotEmpty()
+        var roleMenu by remember { mutableStateOf(false) }
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            if(reopen) Tool("展开题目",Glyph.PANE,label=wide,click=open)
+            if(study) Box {
+                TextButton(onClick={roleMenu=true}){Text(b.writingRole.label+" ▾")}
+                DropdownMenu(expanded=roleMenu,onDismissRequest={roleMenu=false}){
+                    for(role in listOf(StepRole.DRAFT,StepRole.FINAL)){
+                        DropdownMenuItem(text={Text(role.label+" · "+if(role==StepRole.DRAFT)b.roles.draft else b.roles.final)},
+                            onClick={b.writeAs(role);roleMenu=false})
+                    }
+                    DropdownMenuItem(text={Text("作废 · "+b.roles.discarded+"　套索改标")},enabled=false,onClick={})
+                }
+            } else TextButton(onClick={b.desk.help=true}) { Text("连接电脑") }
+            SaveIndicator(b,narrow)
             Spacer(Modifier.weight(1f))
-            if (showHint) Text(when {
-                b.capture != null -> "临时圈选 · 不写入原稿"
-                b.math.fit != null -> "松笔生成${b.math.fit?.figure?.label}"
-                b.selection.items.isNotEmpty() -> "用笔拖动选区"
-                b.math.figure != Figure.FREE && b.pens.mode == Mode.WRITE -> b.math.figure.label + "  ·  点手写退出"
-                b.pens.mode == Mode.ERASE -> (if (b.options.partial) "局部擦除" else "整笔擦除") + " · " + b.options.filter.label + "  再点调整"
-                b.pens.mode == Mode.LASSO -> if (b.options.rectangle) "矩形框选 · 再点调整" else "自由套索 · 再点调整"
-                else -> b.pens.current.type.label + "  " + b.pens.current.width + "  ·  再点调笔"
-            }, fontSize = 13.sp, color = muted)
+            if(!narrow) Text(when {
+                b.capture!=null -> "临时圈选"
+                b.math.fit!=null -> "松笔生成"+b.math.fit?.figure?.label
+                b.selection.items.isNotEmpty() -> "拖动选区"
+                b.math.figure!=Figure.FREE && b.pens.mode==Mode.WRITE -> b.math.figure.label
+                b.pens.mode==Mode.ERASE -> if(b.options.partial)"局部擦除" else "整笔擦除"
+                b.pens.mode==Mode.LASSO -> if(b.options.rectangle)"矩形框选" else "自由套索"
+                else -> ""
+            },Modifier.padding(8.dp),fontSize=13.sp,color=muted,maxLines=1)
             Spacer(Modifier.weight(1f))
-            Row(Modifier.height(48.dp).clip(curve).clickable { b.resetCamera() }
-                .semantics { contentDescription = "回到原点" }.padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                IconLine(Glyph.RESET, muted)
-                Text(" ${(b.camera.scale * 100).roundToInt()}%", fontSize = 13.sp, color = muted)
+            Tool("圈选追问",Glyph.ASK,label=wide,enabled=b.capture==null,click=b::beginCapture)
+            Row(Modifier.height(48.dp).clip(curve).clickable{b.resetCamera()}
+                .semantics{contentDescription="回到原点"}.padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
+                if(wide) IconLine(Glyph.RESET,muted)
+                Text(" ${(b.camera.scale*100).roundToInt()}%",fontSize=13.sp,color=muted)
             }
-            Tool("笔检测", Glyph.WAVE, active = b.showStats, label = wide) { b.showStats = !b.showStats }
         }
+    }
+}
+
+@Composable private fun SaveIndicator(b:InkBoard,narrow:Boolean){
+    val failed=b.status.contains("失败")
+    val study=b.link.prompt.isNotEmpty()
+    val text=when{
+        failed -> "保存失败"
+        study && !b.link.connected -> "已断线"
+        study && b.link.acknowledged==b.stamp && (b.status=="已存本机") -> "已同步"
+        study -> "待同步"
+        !(b.status=="已存本机") -> "保存中"
+        else -> "已存本机"
+    }
+    val color=if(failed || study && !b.link.connected)Color(0xff9e473c) else muted
+    Row(Modifier.height(48.dp).clickable{b.desk.open(Side.STATUS)}.padding(horizontal=10.dp),
+        verticalAlignment=Alignment.CenterVertically) {
+        Box(Modifier.size(7.dp).background(if(text=="已同步")pine else color,CircleShape))
+        Text("  "+text+if(narrow)"" else " · ${b.count} 笔",color=color,fontSize=13.sp,maxLines=1)
     }
 }

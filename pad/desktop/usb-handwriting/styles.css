@@ -13,11 +13,11 @@
   background: #115e53; color: white; border-color: transparent;
 }
 .lh-usb-panel {
-  overflow-y:auto;
-  display: flex; flex-direction: column; gap: 14px; padding: 16px;
+  overflow-y:auto; color:light-dark(#243735,#dae7e4); background:light-dark(#f7f9f8,#192523);
+  display: flex; flex-direction: column; gap: 11px; padding: 14px;
   font-size: 14px; line-height: 1.6; height: 100%; box-sizing: border-box;
 }
-.lh-local-row { display:flex; gap:10px; align-items:center; color:inherit; font-size:12px; }
+.lh-local-row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; color:inherit; font-size:12px; }
 .lh-local-pair { padding:12px; border:1px solid #83b5a8; border-radius:12px; text-align:center; font-size:13px; }
 .lh-local-code { background:white center / contain no-repeat; width:min(100%,280px); aspect-ratio:1; margin:10px auto; }
 .lh-local-pair button { margin:6px 3px 0; }
@@ -27,9 +27,9 @@
 .lh-local-pair input { margin-top:6px; width:100%; padding:6px; box-sizing:border-box; color:inherit; background:transparent; border:1px solid #83b5a8; border-radius:6px; }
 .lh-local-pair [hidden],.lh-local-pair[hidden] { display:none; }
 .lh-usb-panel header { display:flex; align-items:center; justify-content:space-between; gap: 8px; }
-.lh-usb-panel p { overflow-wrap:anywhere; white-space:pre-wrap; overflow:auto; max-height:25%; }
+.lh-usb-panel p { margin:0; padding:6px 0; line-height:1.75; overflow-wrap:anywhere; white-space:pre-wrap; overflow:auto; max-height:25%; }
 .lh-usb-panel > div {
-  flex: 1; min-height:160px; border-radius:12px; background:white; overflow:auto;
+  flex: 1; min-height:200px; border-radius:12px; background:white; overflow:auto;
   color:#55706d; border:1px solid #dce6e4; text-align:center; display:flex; padding:10px;
 }
 .lh-usb-panel > div > * { margin:auto; }
@@ -102,3 +102,15 @@
 .lh-picture-picker section button { background:white; }
 .lh-picture-picker section button:hover { border-color:#115e53; }
 .lh-picture-picker section img { width:100%; height:138px; cursor:pointer; }
+
+.lh-usb-panel > header { flex-wrap:wrap; gap:6px; }
+.lh-usb-panel > header strong { flex:1 0 108px; font-size:14px; }
+.lh-usb-panel > header strong.connected::before {
+  content:""; display:inline-block; width:7px; height:7px; margin-right:7px;
+  border-radius:50%; background:#298673; vertical-align:middle;
+}
+.lh-usb-panel > header button { border-color:transparent; padding-inline:7px; }
+
+.lh-local-row > button:last-child { margin-left:auto; }
+.lh-usb-panel button:focus-visible { outline:2px solid #328d7c; outline-offset:2px; }
+.lh-usb-panel > footer { line-height:1.7; }
