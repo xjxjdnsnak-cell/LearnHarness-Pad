@@ -1,4 +1,21 @@
-# LearnHarness Pad V0.18 无线连接
+# LearnHarness Pad V0.19 无线连接
+
+## 跨网扫码与自动直连
+
+电脑打开「手写 → 扫码配对」或「管理配对」，选择「跨网扫码」。平板在「连接电脑」里扫码或从图片识别。两端核对六位数字，电脑确认后保存配对。二维码两分钟内有效。再次配对会替换自动直连配置，原来的局域网和私人跨网配置各自保留。设备丢失时请在另一端解除相应配对。
+
+自动直连先尝试已绑定的局域网地址和 mDNS。连不上时，两端通过 WSS 交换加密的连接信息，由 WebRTC ICE 选择可用的直连路径，包括 IPv6 和 IPv4 UDP 打洞。恢复前台或掉线后会重新协商，不提供 TURN 或业务数据中继。需要完全离线时，请在两端使用「局域网扫码」建立独立配对，并选择局域网模式。
+
+- 默认公共服务的[健康检查](https://learnharness-pad-signal.learnharness-pad.workers.dev/health)应显示 `lhpad-2`。两端都需要能访问信令服务和 WebSocket。部分网络无法连接 workers.dev，也有网络会过滤 UDP，健康检查成功并不保证打洞成功。可在电脑「信令服务地址」输入兼容的 `wss://域名/signal` 并重新扫码，或改用局域网和 USB。
+- 公共服务仅协助配对和交换连接参数。服务提供方可见来源 IP、连接时间、随机房间标识和消息大小。应用不记录信令正文。建立直连后关闭信令连接，学习内容在两端传输。使用模型的功能仍按电脑上的配置向模型服务发送内容。
+- 不要分享二维码或 `roaming.json`、`roaming/lan.json`。旧版私有信令继续使用单独的 `wireless.json`。公共服务无需使用私有配置。
+
+### 自行部署 Cloudflare Worker
+
+在独立的 Cloudflare 账号登录 Wrangler 4，在 `pad/signal` 执行 `wrangler deploy`。部署前将配置里的 Worker 名称换成自己的名称，使用 SQLite 类型的 Durable Object 和休眠 WebSocket。脚本不写持久化消息，限制每个房间同角色连接数量、信令帧数及字节数。公共服务有平台配额，耗尽配额时可能暂时无法配对或重连。
+
+本地测试可在该目录运行 `wrangler dev --local --port 19490`，另开终端在仓库根目录执行 `node pad/signal/check.mjs`。设置 `PAD_SIGNAL_TEST` 为自己的 WSS 地址可验证线上服务。测试只发送随机数据。
+
 
 ## 同一 Wi-Fi 或热点
 
@@ -6,7 +23,7 @@
 
 以后在电脑打开「手写」或「项目笔记」，保持平板应用在前台。平板通过已保存的地址和 mDNS 寻找电脑，校验证书后加密直连。两端使用局域网 IPv4，需允许设备互访。局域网中断会重试，不会自动转到公网。Windows 首次询问防火墙授权时只允许信任的专用网络。如果热点隔离了设备，可换网络或用 USB。
 
-## 可选的跨网直连
+## 旧版单用户跨网直连
 
 以下信令部署说明只适用于跨网模式。已有跨网配对的用户可在电脑「管理配对」和平板「连接电脑」分别切换模式。局域网配对保存在独立的 `lan.json` 中，原有 `wireless.json` 可继续使用。
 
@@ -22,7 +39,7 @@
 
 ## 构建
 
-在仓库根目录安装锁文件对应的 npm 依赖。Windows x64 再执行 `npm ci --prefix pad/desktop --ignore-scripts` 和 `node pad/desktop/build-plugin.mjs`。部署时复制整个插件目录，包含原生 node_datachannel.node 和许可文件。安卓包用 `pad/gradlew.bat -p pad :app:assembleDebug :app:testDebugUnitTest` 构建。USB 联动及首次配对依赖可使用 run-as 的调试包。
+在仓库根目录安装锁文件对应的 npm 依赖。Windows x64 再执行 `npm ci --prefix pad/desktop --ignore-scripts` 和 `node pad/desktop/build-plugin.mjs`。部署时复制整个插件目录，包含原生 node_datachannel.node 和许可文件。安卓包用 `pad/gradlew.bat -p pad :app:assembleDebug :app:testDebugUnitTest` 构建。USB 联动及旧版手动导入依赖可使用 run-as 的调试包。
 
 在本目录运行 `go test ./...` 和 `go vet ./...`。针对 Linux x86-64，使用 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/relay .`。服务仅面向一台电脑与一台平板，不同设备使用相同角色凭证会互相顶替。
 

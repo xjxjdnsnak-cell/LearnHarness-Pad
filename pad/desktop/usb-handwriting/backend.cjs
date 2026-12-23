@@ -5,6 +5,7 @@ const { existsSync, readFileSync } = require("node:fs");
 const { mkdir, readFile, writeFile, rename } = require("node:fs/promises");
 const { Wireless } = require("./wireless.cjs");
 const { Lan } = require("./lan.cjs");
+const { Roam } = require("./roam.cjs");
 const { PictureAsk } = require("./ask.cjs");
 const { Notes } = require("./notes.cjs");
 const path = require("node:path");
@@ -96,7 +97,9 @@ function activate(ctx) {
   const pair = ctx.dataDirectory && path.join(ctx.dataDirectory,"wireless.json");
   const paired = pair && existsSync(pair);
   const lan=pair && new Lan(ctx.dataDirectory,ctx.events && (event=>ctx.events.emit("ink",event)));
-  const status=()=>({...lan?.status(),paired:!!(paired || lan?.config.local),wide:!!paired});
+  const roam=pair && new Roam(ctx.dataDirectory,ctx.events && (event=>ctx.events.emit("ink",event)));
+  const status=()=>({...lan?.status(),...roam?.status(),auto:!!lan?.config.auto,
+    paired:!!(paired || lan?.config.local || lan?.config.auto),wide:!!paired});
   let remote;
   const adb = [process.env.ANDROID_HOME, process.env.ANDROID_SDK_ROOT,
     process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Android", "Sdk")]
@@ -154,7 +157,10 @@ function activate(ctx) {
       if (message.op==="sync") message.figure=selected.image.src.split(",")[1];
     }
     let reply;
-    if(lan?.config.local && !usb) {
+    if(lan?.config.auto && !usb) {
+      if(link) await disconnect();
+      reply=await roam.exchange(message);
+    } else if(lan?.config.local && !usb) {
       if(link) await disconnect();
       remote?.close();
       remote=undefined;
@@ -209,26 +215,52 @@ function activate(ctx) {
   const unregister = ctx.handle("exchange", input => {
     const next = queue.then(async () => {
       if(input?.op==="status") {
-        if(lan?.config.local && lan.config.device) await lan.start();
+        if(lan?.config.auto && roam.paired) await roam.start();
+        else if(lan?.config.local && lan.config.device) await lan.start();
         return status();
       }
       if(input?.op==="lan" && lan) {
         switch(input.action) {
+          case "cross": {
+            lan.cancel();
+            const qr=await roam.invite(input.url);
+            return {...status(),qr};
+          }
           case "invite":
+            roam.stop();
+            if(lan.config.auto) lan.save({...lan.config,auto:false});
             remote?.close();remote=undefined;
             if(link) await disconnect();
             return {...status(),...await lan.inviteCode(),paired:true};
-          case "confirm": lan.confirm(input.code); break;
-          case "cancel": lan.cancel(); break;
+          case "confirm":
+            if(!roam.offer){lan.confirm(input.code);break;}
+            await roam.confirm(input.code);
+            lan.stop();
+            remote?.close();remote=undefined;
+            lan.save({...lan.config,auto:true,local:false});
+            break;
+          case "cancel": lan.cancel();roam.cancel();break;
+          case "auto":
+            if(!roam.paired) throw Error("请先扫码配对");
+            lan.stop();
+            remote?.close();remote=undefined;
+            lan.save({...lan.config,auto:true,local:false});
+            await roam.start();
+            break;
+          case "forgetAuto":
+            roam.forget();
+            if(lan.config.auto)lan.save({...lan.config,auto:false,local:true});
+            break;
           case "forget":
             lan.stop();
-            lan.save({local:true});
+            lan.save(lan.config.auto?{auto:true}:{local:true});
             break;
           case "mode":
             if(input.local ? !lan.config.device : !paired) throw Error("此方式尚未配对");
             remote?.close();remote=undefined;
             lan.stop();
-            lan.save({...lan.config,local:!!input.local});
+            roam.stop();
+            lan.save({...lan.config,auto:false,local:!!input.local});
             if(input.local) await lan.start();
             break;
           case "poll": break;
@@ -242,14 +274,14 @@ function activate(ctx) {
       }
       if(input?.op==="end" && input.panelClosed) {
         try {return await transfer(request(input),input.usb===true,input.identity);}
-        finally {lan?.stop();}
+          finally {lan?.stop();roam?.stop();}
       }
       return input?.op==="figure" ? figure(input) : transfer(request(input),input.usb===true,input.identity);
     });
     queue = next.catch(() => {});
     return next;
   });
-  return () => { disposed = true; ask.clear(); unregister(); return queue.then(()=>{lan?.stop();remote?.close();return disconnect();}); };
+  return () => { disposed = true; ask.clear(); unregister(); return queue.then(()=>{lan?.stop();roam?.stop();remote?.close();return disconnect();}); };
 }
 
 module.exports = { activate };

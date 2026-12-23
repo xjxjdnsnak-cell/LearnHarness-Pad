@@ -131,15 +131,19 @@ class Lan {
     });
     ws.send(JSON.stringify({session}));
   }
+  endpoint() {
+    const {id,port,cert}=this.config;
+    const ips=interfaces().map(a=>a.address);
+    const hosts=(ips.some(ip=>!ip.startsWith("169.254."))?ips.filter(ip=>!ip.startsWith("169.254.")):ips).slice(0,12);
+    const pin=new X509Certificate(cert).fingerprint256.replaceAll(":","").toLowerCase();
+    return {id,hosts,port,pin};
+  }
   async inviteCode() {
     this.cancel();
     this.save({...this.config,local:true});
     await this.start();
-    const {id,port,cert}=this.config;
-    const ips=interfaces().map(a=>a.address);
-    const hosts=(ips.some(ip=>!ip.startsWith("169.254."))?ips.filter(ip=>!ip.startsWith("169.254.")):ips).slice(0,12);
+    const {id,hosts,port,pin}=this.endpoint();
     if(!hosts.length) throw Error("请先连接局域网或手机热点");
-    const pin=new X509Certificate(cert).fingerprint256.replaceAll(":","").toLowerCase();
     const secret=randomBytes(24).toString("hex");
     const qr=await require("qrcode").toDataURL("LHPAD1:"+JSON.stringify({id,hosts,port,pin,secret}),
       {width:560,margin:4,errorCorrectionLevel:"M"});

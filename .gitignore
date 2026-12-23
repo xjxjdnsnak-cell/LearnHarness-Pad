@@ -17,3 +17,7 @@ local.properties
 lan.json
 lan.json.tmp
 pair.png
+roaming.json
+roaming/
+.wrangler/
+.dev.vars*

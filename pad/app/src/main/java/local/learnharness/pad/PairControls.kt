@@ -49,7 +49,9 @@ internal fun PairControls(link:WirelessLink) {
             result(text)
         }
     }
-    Text(if(link.local) "局域网 · "+link.status else "同一 Wi-Fi 或热点，无需互联网")
+    Text(if(link.roaming) "自动直连 · "+link.status else if(link.local) "局域网 · "+link.status else "可扫描局域网或跨网配对码")
+    if(link.enrollment.isNotEmpty()) Text(link.enrollment,color=MaterialTheme.colorScheme.primary)
+    if(!link.roaming) Text("跨网码会启用联网协商，手写和题目只在设备间直传。",style=MaterialTheme.typography.bodySmall)
     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
         Button(onClick={
             camera.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
@@ -57,6 +59,7 @@ internal fun PairControls(link:WirelessLink) {
         }) { Text("扫码配对") }
         TextButton(onClick={ image.launch("image/*") }) { Text("从图片识别") }
     }
-    if(link.local && link.wide) TextButton(onClick={link.useLocal(false)}) { Text("切换到跨网直连") }
+    if(!link.roaming && link.hasProfile) TextButton(onClick={link.useRoaming()}) { Text("切换到自动直连") }
+    if((link.local || link.roaming) && link.wide) TextButton(onClick={link.useLocal(false)}) { Text("切换到跨网直连") }
     if(!link.local && link.lan.paired) TextButton(onClick={link.useLocal(true)}) { Text("切换到局域网直连") }
 }

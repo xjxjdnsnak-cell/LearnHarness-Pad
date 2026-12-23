@@ -11,8 +11,8 @@ android {
         applicationId 'local.learnharness.pad'
         minSdk 29
         targetSdk 36
-        versionCode 23
-        versionName '0.18.0'
+        versionCode 24
+        versionName '0.19.0'
         if (project.hasProperty('padQa')) applicationIdSuffix '.qa'
     }
     buildFeatures { compose true }

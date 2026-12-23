@@ -22,6 +22,9 @@
 .lh-local-code { background:white center / contain no-repeat; width:min(100%,280px); aspect-ratio:1; margin:10px auto; }
 .lh-local-pair button { margin:6px 3px 0; }
 .lh-local-pair button:first-of-type { background:#115e53; color:white; }
+.lh-local-pair details { margin:10px 0; text-align:left; font-size:12px; }
+.lh-local-pair summary { cursor:pointer; }
+.lh-local-pair input { margin-top:6px; width:100%; padding:6px; box-sizing:border-box; color:inherit; background:transparent; border:1px solid #83b5a8; border-radius:6px; }
 .lh-local-pair [hidden],.lh-local-pair[hidden] { display:none; }
 .lh-usb-panel header { display:flex; align-items:center; justify-content:space-between; gap: 8px; }
 .lh-usb-panel p { overflow-wrap:anywhere; white-space:pre-wrap; overflow:auto; max-height:25%; }
