@@ -90,6 +90,7 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
         } } }
     }
     private var awaitingInk by mutableIntStateOf(0)
+    internal val inkPending get() = awaitingInk > 0
     private var drawing by mutableStateOf(false)
     internal val saveLabel get()=when {
         status.contains("失败") -> status
@@ -101,6 +102,7 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
         if (active<0 && pending.isNotEmpty() && isAttachedToWindow) {
             runCatching { wet.flush(100,java.util.concurrent.TimeUnit.MILLISECONDS,false) }
             awaitingInk=pending.size
+            if (pending.isNotEmpty()) dry.invalidate()
         }
     }
     private val checkPen=Runnable { flushPen() }
@@ -615,8 +617,9 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
                 predictor = if (e.pointerCount == 1) MotionEventPredictor.newInstance(this) else null
             }
         }
-        // Ink owns the wet stroke. Existing lines change only on commit.
-        if (mode != Mode.WRITE) dry.invalidate()
+        // Wake the Ink surface even when the rest of the window is idle.
+        // The settled layer is unchanged until the finished-stroke callback.
+        if (mode == Mode.WRITE) wet.invalidate() else dry.invalidate()
     }
 
     private fun diagnostics(e: MotionEvent, i: Int) {
@@ -736,6 +739,7 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
                     val adjusted = input?.map(e,i)
                     if (onQuestion) link.wireless.live.samples(adjusted ?: e,if (adjusted == null) i else 0,inputCamera,density,true)
                     wet.finishStroke(adjusted ?: e, active)
+                    wet.postInvalidateOnAnimation()
                     removeCallbacks(checkPen)
                     postDelayed(checkPen,600)
                     adjusted?.recycle()

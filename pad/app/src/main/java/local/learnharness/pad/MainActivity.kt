@@ -701,9 +701,10 @@ private fun Footer(b: InkBoard, reopen:Boolean, open:()->Unit) {
     val failed=b.status.contains("失败")
     val study=b.link.prompt.isNotEmpty()
     val text=when{
-        failed -> "保存失败"
+        failed -> b.status
         study && !b.link.connected -> "已断线"
-        study && b.link.acknowledged==b.stamp && (b.status=="已存本机") -> "已同步"
+        b.inkPending -> if (study) "待同步" else "保存中"
+        study && b.link.acknowledged==b.stamp && b.status=="已存本机" -> "已同步"
         study -> "待同步"
         !(b.status=="已存本机") -> "保存中"
         else -> "已存本机"
