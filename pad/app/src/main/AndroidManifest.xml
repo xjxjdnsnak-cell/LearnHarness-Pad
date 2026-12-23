@@ -8,7 +8,7 @@
     <queries>
         <package android:name="com.oplus.ipemanager"/>
     </queries>
-    <application android:label="Learn Harness Pad" android:allowBackup="false"
+    <application android:label="Learn Harness Pad · iroh" android:allowBackup="false"
         android:icon="@drawable/ic_pad" android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:hardwareAccelerated="true" android:supportsRtl="true">
         <activity android:name=".MainActivity" android:exported="true"

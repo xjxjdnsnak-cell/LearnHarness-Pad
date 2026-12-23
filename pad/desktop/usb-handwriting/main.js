@@ -402,7 +402,7 @@ export function activate(ctx) {
     }
     const sent=state.sent===frame.version;
     state.ui?.picture(true,state.figure);
-    const path=frame.direct ? frame.direct+" 直连"+(Number.isFinite(frame.rtt) ? " · "+frame.rtt+" ms" : "") :
+    const path=frame.direct ? frame.direct+(["加密中继","iroh"].includes(frame.direct)?"":" 直连")+(Number.isFinite(frame.rtt) ? " · "+frame.rtt+" ms" : "") :
       frame.wireless ? "无线" : "USB";
     state.ui?.show(sent ? "已随答案提交" : path + " 已连接 · " + frame.count + " 笔",
       state.page?.prompt,state.preview,!controls.has(state.target) ? "请展开顶部更多菜单刷新题目，或加宽窗口以自动跟随" :
@@ -674,7 +674,7 @@ export function activate(ctx) {
                 }};
             },async input=>{
               const result=await ctx.call("exchange",{op:"lan",...input});
-              if(current===state && ["invite","mode","confirm","forget","auto","forgetAuto"].includes(input.action)) {
+              if(current===state && ["invite","mode","confirm","forget","auto","forgetAuto","irohOn","irohOff","irohForget"].includes(input.action)) {
                 state.usb=false;
                 changeBinding(state);
                 state.version="";

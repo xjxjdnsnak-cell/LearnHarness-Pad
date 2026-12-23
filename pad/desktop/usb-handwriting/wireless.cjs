@@ -137,8 +137,9 @@ class Wireless {
       } catch {lost();}
     });
   }
+  pack(data){return this.pair.iroh?data:seal(this.key,data);}
   receiveDirect(session,bytes) {
-    const reply=open(this.key,bytes);
+    const reply=this.pair.iroh?bytes:open(this.key,bytes);
     if(!this.session) {
       if(reply.hello!==session) throw Error("平板直连会话不匹配");
       this.path=this.direct.connected();
@@ -151,10 +152,10 @@ class Wireless {
       socket?.close();
       const probe=()=>{
         if(this.session!==session) return;
-        if(this.probe && Date.now()-this.probe>10000) return this.close();
+        if(this.probe && Date.now()-this.probe>(this.pair.iroh?45000:10000)) return this.close();
         if(this.probe) return;
         this.probe=Date.now();
-        try { this.direct.send(seal(this.key,{session,ping:this.probe,rtt:this.rtt,path:this.path})); }
+        try { this.direct.send(this.pack({session,ping:this.probe,rtt:this.rtt,path:this.path})); }
         catch {this.close();}
       };
       this.probe=null;
@@ -181,7 +182,7 @@ class Wireless {
         this.emit({...this.stats(),watch,clear:event.clear,count:event.count,version:event.version,svg,box:this.preview.box,roles:this.preview.roles});
       } else {
         const {stroke,points,color,width,at,clear}=event;
-        this.emit({watch,stroke,points,color,width,at,clear});
+        this.emit({...this.stats(),watch,stroke,points,color,width,at,clear});
       }
     } catch {
       // Only a complete snapshot can repair a gap. Drop the old subscription.
@@ -222,7 +223,7 @@ class Wireless {
       const clear=()=>{clearTimeout(timer); this.pending=null;};
       this.pending={id,finish:value=>{clear();resolve(value);},
         fail:()=>{clear();reject(new Error("无线连接中断，请等待重连"));}};
-      try { this.direct.send(seal(this.key,data)); } catch { this.close(); }
+      try { this.direct.send(this.pack(data)); } catch { this.close(); }
     });
     if (reply.error) {this.prompt=null;this.figureId=null;throw new Error(reply.error);}
     if (message.op==="notes") {this.prompt=null;this.figureId=null;}
