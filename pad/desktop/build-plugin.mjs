@@ -1,6 +1,6 @@
 // Bundle the Node backend for the desktop host, which has no project node_modules.
 import { build } from "esbuild";
-import { copyFile, mkdir } from "node:fs/promises";
+import { copyFile, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
@@ -27,3 +27,11 @@ await copyFile(new URL("../../node_modules/ws/LICENSE",import.meta.url),join(out
 const require=createRequire(import.meta.url);
 await copyFile(require.resolve("@node-datachannel/win32-x64-msvc"),join(output,"node_datachannel.node"));
 await copyFile(new URL("./node_modules/node-datachannel/LICENSE",import.meta.url),join(output,"LICENSE-node-datachannel.txt"));
+const notices=[];
+for(const name of Object.keys(JSON.parse(await readFile(new URL("./package-lock.json",import.meta.url),"utf8")).packages)) {
+  if(!name || name.includes("node-datachannel")) continue;
+  const dir=new URL("./"+name+"/",import.meta.url);
+  const license=(await readdir(dir)).find(f=>/^licen[cs]e(\..+)?$/i.test(f));
+  if(license) notices.push(name+"\n"+await readFile(new URL(license,dir),"utf8"));
+}
+await writeFile(join(output,"LICENSE-lan.txt"),notices.join("\n\n"));

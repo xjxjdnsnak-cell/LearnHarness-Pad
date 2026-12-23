@@ -3,6 +3,7 @@ import { choiceLayout, ChoiceBridge } from "./choices.js";
 import { startReview, updateReview, feedbackPacket } from "./feedback.js";
 import { WritingBridge } from "./writing.js";
 import { notebook } from "./notebook.js";
+import { pairing } from "./pairing.js";
 
 // Only the learner-facing projection is sent. Never pass the transcript or a tool payload.
 export function identity(target) {
@@ -144,7 +145,7 @@ function liveOverlay(doc,paper) {
   return {draw,reset,background,active:()=>layer.style.display==="block"};
 }
 
-function createPreview(root, stop, changeTransport, read, getContext, choose, beginNotes) {
+function createPreview(root, stop, changeTransport, read, getContext, choose, beginNotes, configure) {
   const doc = root.ownerDocument;
   const add = (tag, parent, text) => {
     const node = doc.createElement(tag);
@@ -166,6 +167,7 @@ function createPreview(root, stop, changeTransport, read, getContext, choose, be
     mode.textContent = changeTransport() ? "切换到直连" : "切换到 USB";
     status.textContent = "正在切换…";
   };
+  const setup=pairing(add,panel,configure);
   const prompt = add("p",panel);
   const pictures = picker(add,panel,getContext,choose);
   pictures.update(false,false);
@@ -272,6 +274,11 @@ function createPreview(root, stop, changeTransport, read, getContext, choose, be
   }));
   return {
     paired() { mode.hidden = false; },
+    connection(info) {
+      setup.show(info);
+      mode.hidden=!info.paired;
+      mode.textContent="切换到 USB";
+    },
     picture(enabled,figure) {
       pictures.update(enabled,!!figure);
       live.background(figure);
@@ -320,7 +327,7 @@ function createPreview(root, stop, changeTransport, read, getContext, choose, be
       if (!png) { image.removeAttribute("src"); delete image.dataset.version; }
       note.textContent = ((png || live.active()) && message) || "提交时附到「你的思考」。退出联动后只提交电脑上的内容。";
     },
-    dispose() { disposeNotes(); this.reset(); panel.remove(); }
+    dispose() { setup.dispose();disposeNotes(); this.reset(); panel.remove(); }
   };
 }
 
@@ -362,7 +369,7 @@ export function activate(ctx) {
     state.panel?.dispose();
     controls.get(state.target)?.button.setAttribute("aria-pressed","false");
     ctx.refreshSubmissions();
-    void ctx.call("exchange",{ op:"end", owner:state.owner, usb:state.usb }).catch(() => {});
+    void ctx.call("exchange",{ op:"end", panelClosed:true,owner:state.owner, usb:state.usb }).catch(() => {});
   }
 
   function changeBinding(state) {
@@ -665,8 +672,21 @@ export function activate(ctx) {
                   ui.reset();
                   void update(state);
                 }};
+            },async input=>{
+              const result=await ctx.call("exchange",{op:"lan",...input});
+              if(current===state && ["invite","mode","confirm","forget"].includes(input.action)) {
+                state.usb=false;
+                changeBinding(state);
+                state.version="";
+                state.preview=undefined;
+                state.nextView=0;
+                state.launch=true;
+                ui.reset();
+                ui.connection(result);
+              }
+              return result;
             });
-          void ctx.call("exchange",{op:"status"}).then(info=>{if(info?.paired) ui.paired();}).catch(()=>{});
+          void ctx.call("exchange",{op:"status"}).then(info=>ui.connection(info||{})).catch(()=>{});
           return () => {
             ui.dispose();
             queueMicrotask(() => { if (signal.aborted && state.ui === ui) close(state); });
