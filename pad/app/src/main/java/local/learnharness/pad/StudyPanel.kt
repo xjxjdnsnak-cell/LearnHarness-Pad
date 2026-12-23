@@ -47,7 +47,7 @@ internal fun StartGuide(b:InkBoard) {
         AlertDialog(onDismissRequest={d.help=false},title={Text("连接电脑学习")},text={
             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 PairControls(relay)
-                if(!relay.local && relay.wide) Text("跨网 · "+if(relay.enabled) relay.status else "已关闭")
+                if(!relay.local && !relay.roaming && relay.wide) Text("跨网 · "+if(relay.enabled) relay.status else "已关闭")
                 Text("USB · 等待电脑端手写插件连接")
                 Text("在电脑打开 LearnHarness，进入一道可作答的题目，点击「手写」。使用 USB 时请连接数据线并授权调试。")
                 if(relay.paired && !relay.enabled) TextButton(onClick={relay.toggle(true)}){Text("开启无线连接")}

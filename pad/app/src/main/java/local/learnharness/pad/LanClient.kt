@@ -30,7 +30,7 @@ internal fun localIp(value:String): InetAddress {
     }
 }
 
-private class LanPin(val pin:String): X509TrustManager {
+internal class LanPin(val pin:String): X509TrustManager {
     override fun getAcceptedIssuers()=emptyArray<X509Certificate>()
     override fun checkClientTrusted(chain:Array<X509Certificate>,type:String) { throw CertificateException() }
     override fun checkServerTrusted(chain:Array<X509Certificate>,type:String) {
@@ -42,8 +42,9 @@ private class LanPin(val pin:String): X509TrustManager {
 
 internal class LanClient(context:Context,
     private val exchange:(JSONObject,StrokeDelta?,()->Boolean)->JSONObject,
-    private val disconnected:()->Unit) {
-    private val file=AtomicFile(File(context.filesDir,"lan.json"))
+    private val disconnected:()->Unit, name:String="lan.json",
+    private val onReady:()->Unit={}) {
+    private val file=AtomicFile(File(context.filesDir,name))
     private val main=Handler(Looper.getMainLooper())
     private val nsd=context.getSystemService(NsdManager::class.java)
     private val base=OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false)
@@ -63,6 +64,14 @@ internal class LanClient(context:Context,
         private set
     var latency by mutableIntStateOf(-1)
         private set
+    var connected by mutableStateOf(false)
+        private set
+    fun configure(data:JSONObject?) {
+        stop()
+        address=null
+        saved=data
+        paired=data!=null
+    }
 
     fun scan(raw:String) {
         require(raw.length<=1024 && raw.startsWith("LHPAD1:"))
@@ -95,6 +104,7 @@ internal class LanClient(context:Context,
         search=null
     }
     fun stop() {
+        connected=false
         active=false
         main.removeCallbacks(retry)
         stopSearch()
@@ -205,7 +215,7 @@ internal class LanClient(context:Context,
                         check(session.isEmpty())
                         session=obj.getString("session")
                         check(ws.send(cipher!!.seal(JSONObject().put("hello",session).put("push",true))))
-                        main.post { if(socket===ws){ stopSearch();status="局域网已直连" } }
+                        main.post { if(socket===ws){ stopSearch();connected=true;status="局域网已直连";onReady() } }
                     }
                 } catch(_:Exception) { ws.cancel() }
             }
@@ -230,6 +240,8 @@ internal class LanClient(context:Context,
                     if(ws!==socket) return@post
                     socket=null
                     cipher=null
+                    connected=false
+                    if(!active)return@post
                     disconnected()
                     latency=-1
                     if(pairing) {

@@ -674,7 +674,7 @@ export function activate(ctx) {
                 }};
             },async input=>{
               const result=await ctx.call("exchange",{op:"lan",...input});
-              if(current===state && ["invite","mode","confirm","forget"].includes(input.action)) {
+              if(current===state && ["invite","mode","confirm","forget","auto","forgetAuto"].includes(input.action)) {
                 state.usb=false;
                 changeBinding(state);
                 state.version="";

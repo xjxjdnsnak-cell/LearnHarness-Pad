@@ -10,27 +10,45 @@ export function pairing(add,panel,configure) {
   const qr=add("div",card);
   qr.className="lh-local-code";
   const action=add("button",card,"显示配对码");
+  const cross=add("button",card,"跨网扫码");
+  const settings=add("details",card);
+  add("summary",settings,"信令服务地址");
+  const url=add("input",settings);
+  url.type="url";
+  url.placeholder="wss://…/signal";
+  url.setAttribute("aria-label","跨网信令服务地址");
+  const auto=add("button",card,"切换到自动直连");
+  const legacy=add("button",card,"切换到原跨网连接");
   const switcher=add("button",card);
   const forget=add("button",card,"解除局域网配对");
+  const unbind=add("button",card,"解除跨网扫码配对");
   const dismiss=add("button",card,"关闭");
   let info={},timer,disposed=false,confirmForget=false,busy=false;
   function show(next) {
     info=next;
-    label.textContent=info.local ? (info.lan?"局域网 · 已配对":"局域网 · 待配对") :
+    if(!url.value)url.value=info.endpoint||"";
+    label.textContent=info.auto?"自动直连 · 同网优先":info.local ? (info.lan?"局域网 · 已配对":"局域网 · 待配对") :
       info.wide?"跨网直连":"无需公网 · 同一 Wi-Fi 或热点";
-    toggle.textContent=info.lan?"管理配对":"扫码配对";
+    toggle.textContent=info.lan||info.roaming?"管理配对":"扫码配对";
     switcher.hidden=info.local?!info.wide:!info.lan;
     switcher.textContent=info.local?"切换到跨网":"切换到局域网";
-    forget.hidden=!info.lan;
-    forget.textContent=confirmForget?"确认解除":"解除局域网配对";
+    forget.textContent=confirmForget==="lan"?"确认解除":"解除局域网配对";
+    unbind.textContent=confirmForget==="cross"?"确认解除":"解除跨网扫码配对";
     const scanning=!!info.expires;
-    qr.hidden=!scanning || !!info.code;
+    auto.hidden=!info.roaming || info.auto || scanning;
+    unbind.hidden=!info.roaming || scanning;
+    legacy.hidden=!info.auto || !info.wide || scanning;
+    forget.hidden=!info.lan || scanning;
+    cross.hidden=settings.hidden=!!info.code;
+    qr.hidden=!scanning || !!info.code || !!info.issue;
     if(next.qr) qr.style.backgroundImage="url("+next.qr+")";
     if(!scanning) qr.style.backgroundImage="";
-    hint.textContent=info.code?"核对平板上的数字 "+info.code+"。确认后绑定这台平板，替换原配对。":
-      scanning?"平板点「连接电脑 → 扫码配对」 · 剩余 "+Math.max(0,Math.ceil((info.expires-Date.now())/1000))+" 秒":
+    hint.textContent=info.issue?info.issue:info.code?"核对平板上的数字 "+info.code+"。确认后绑定这台平板，替换原配对。":
+      scanning?(info.cross?"跨网直连":"仅局域网")+" · 平板点「连接电脑 → 扫码配对」 · 剩余 "+Math.max(0,Math.ceil((info.expires-Date.now())/1000))+" 秒":
+      info.auto?"优先使用局域网，跨网尝试 IPv6 或 IPv4 打洞。无法直连时不会经服务器转发。":
       info.lan?"已绑定一台平板。换设备时请重新扫码。":"首次连接请用平板扫码，再在此处核对并确认。";
-    action.textContent=info.code?"确认配对":scanning?"刷新二维码":"显示配对码";
+    action.textContent=info.code?"确认配对":scanning&&!info.cross?"刷新局域网码":"局域网扫码";
+    cross.textContent=info.cross?"刷新跨网码":"跨网扫码";
     dismiss.textContent=scanning?"取消配对":"关闭";
   }
   async function run(input) {
@@ -42,7 +60,7 @@ export function pairing(add,panel,configure) {
       if(disposed) return;
       confirmForget=false;
       show(next);
-      if(input.action==="confirm") hint.textContent="配对完成 · 以后在同一局域网自动连接";
+      if(input.action==="confirm") hint.textContent=next.auto?"配对完成 · 自动直连，局域网优先":"配对完成 · 以后在同一局域网自动连接";
       if(input.action==="cancel") card.hidden=true;
     } catch(e) {hint.textContent=e.message || "请重试";}
     finally {
@@ -54,14 +72,25 @@ export function pairing(add,panel,configure) {
     if(!card.hidden) return dismiss.click();
     card.hidden=false;
     show(info);
-    if(!info.lan && !info.wide) void run({action:"invite"});
+    if(!info.lan && !info.wide && !info.roaming) void run({action:"invite"});
   };
+  cross.onclick=()=>{
+    if(!url.value.trim()){ settings.open=true;url.focus();hint.textContent="请输入跨网信令服务地址";return; }
+    return run({action:"cross",url:url.value.trim()});
+  };
+  auto.onclick=()=>run({action:"auto"});
+  legacy.onclick=()=>run({action:"mode",local:false});
   action.onclick=()=>run(info.code?{action:"confirm",code:info.code}:{action:"invite"});
   dismiss.onclick=()=>run({action:"cancel"});
   switcher.onclick=()=>run({action:"mode",local:!info.local});
   forget.onclick=()=>{
-    if(confirmForget) return run({action:"forget"});
-    confirmForget=true;
+    if(confirmForget==="lan") return run({action:"forget"});
+    confirmForget="lan";
+    show(info);
+  };
+  unbind.onclick=()=>{
+    if(confirmForget==="cross")return run({action:"forgetAuto"});
+    confirmForget="cross";
     show(info);
   };
   return {show,dispose(){disposed=true;clearTimeout(timer);}};

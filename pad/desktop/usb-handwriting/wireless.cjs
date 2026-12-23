@@ -1,5 +1,6 @@
 const { createCipheriv, createDecipheriv, randomBytes, randomUUID } = require("node:crypto");
 const WebSocket = require("ws");
+const {Agent}=require("node:https");
 
 const {Direct}=require("./direct.cjs");
 function seal(key, value,signal=false) {
@@ -85,6 +86,7 @@ class Wireless {
   }
   close() {
     this.reset();
+    clearInterval(this.keepAlive);
     clearTimeout(this.watchdog);
     this.socket?.terminate();
     this.socket=null;
@@ -95,7 +97,8 @@ class Wireless {
     const {url,token,ca}=this.pair;
     if (!url.startsWith("wss://")) throw new Error("请重新配对");
     const socket=this.socket=new WebSocket(url,{
-      ca, headers:{Authorization:"Bearer "+token}, perMessageDeflate:false,
+      ca, agent:ca?undefined:new Agent({proxyEnv:process.env}),
+      headers:{Authorization:"Bearer "+token}, perMessageDeflate:false,
       handshakeTimeout:7000, maxPayload:128<<10
     });
     const lost=()=>{if(this.socket===socket) this.close();};
@@ -105,7 +108,13 @@ class Wireless {
       clearTimeout(this.watchdog);
       this.watchdog=setTimeout(lost,50000);
     };
-    socket.on("open",heartbeat);
+    socket.on("open",()=>{
+      heartbeat();
+      if(!ca) this.keepAlive=setInterval(()=>{
+        if(socket.readyState===WebSocket.OPEN) socket.ping();
+      },20000);
+    });
+    socket.on("pong",heartbeat);
     socket.on("ping",heartbeat);
     socket.on("error",lost);
     socket.on("close",lost);
@@ -135,6 +144,7 @@ class Wireless {
       this.path=this.direct.connected();
       this.session=session;
       this.push=reply.push===true;
+      clearInterval(this.keepAlive);
       clearTimeout(this.watchdog);
       const socket=this.socket;
       this.socket=null;
@@ -144,7 +154,7 @@ class Wireless {
         if(this.probe && Date.now()-this.probe>10000) return this.close();
         if(this.probe) return;
         this.probe=Date.now();
-        try { this.direct.send(seal(this.key,{session,ping:this.probe,rtt:this.rtt})); }
+        try { this.direct.send(seal(this.key,{session,ping:this.probe,rtt:this.rtt,path:this.path})); }
         catch {this.close();}
       };
       this.probe=null;
@@ -238,4 +248,4 @@ class Wireless {
     return {...reply,...this.stats()};
   }
 }
-module.exports={ Wireless, Preview };
+module.exports={ Wireless, Preview, seal, open };
