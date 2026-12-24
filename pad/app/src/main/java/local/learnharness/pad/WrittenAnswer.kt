@@ -120,6 +120,8 @@ internal fun AnswerDock(b:InkBoard, reviewingPrevious:Boolean, compact:Boolean=f
         }
         return
     }
+    ConfidenceBar(link.confidence, link.connected && link.answers.pending == null &&
+        !link.answers.uncertain && !w.pending && !w.uncertain)
     if(w.conflict) {
         Text("电脑也修改了答案 · "+w.remote.take(150),color=MaterialTheme.colorScheme.error)
         Row {
@@ -147,7 +149,7 @@ internal fun AnswerDock(b:InkBoard, reviewingPrevious:Boolean, compact:Boolean=f
                         "  "+w.text.take(45)+(if(!w.synced) " · 待同步" else ""),maxLines=1)
                 }
                 if(w.uncertain) TextButton(onClick=w::confirm) { Text("已在电脑核对未提交") }
-                Button(onClick={w.submit(b.stamp)},enabled=link.connected && w.canSubmit(b) && b.saveLabel=="已存本机") {
+                Button(onClick={w.submit(b.stamp)},enabled=link.connected && link.confidence.pending == null && w.canSubmit(b) && b.saveLabel=="已存本机") {
                     Text(when {
                         w.uncertain -> "结果待核对"
                         w.pending -> "正在确认提交结果"

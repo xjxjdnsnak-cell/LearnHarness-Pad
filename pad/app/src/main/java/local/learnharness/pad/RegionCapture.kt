@@ -74,7 +74,7 @@ internal class RegionCapture(
     }
 }
 
-private val accent = 0xff006d63.toInt()
+private val accent = 0xff294e88.toInt()
 
 private fun drawRegions(canvas: Canvas, regions: List<Region>, numbers: List<Int>, zoom: Float, paint: Paint,
                         trail: List<Dot> = emptyList()) {

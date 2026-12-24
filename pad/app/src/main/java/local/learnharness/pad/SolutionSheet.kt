@@ -20,7 +20,7 @@ private class Section(val role: StepRole, val lines: List<Line>, figure: Questio
     }
     val scale = min(3f,2352f/box.width())
     val accent = when(role) {
-        StepRole.FINAL -> 0xff116455.toInt()
+        StepRole.FINAL -> 0xff294e88.toInt()
         StepRole.DRAFT -> 0xff315986.toInt()
         StepRole.DISCARDED -> 0xff994630.toInt()
     }
@@ -55,7 +55,7 @@ internal fun solutionSheet(lines: Collection<Line>, figure: QuestionFigure?, rol
             canvas.scale(ratio,ratio)
             var y=0f
             for (part in sections) {
-                paint.color=0xfff2f5f6.toInt()
+                paint.color=0xffeff3fa.toInt()
                 canvas.drawRect(0f,y,width.toFloat(),y+70f,paint)
                 paint.color=part.accent
                 canvas.drawRect(0f,y,10f,y+70f,paint)

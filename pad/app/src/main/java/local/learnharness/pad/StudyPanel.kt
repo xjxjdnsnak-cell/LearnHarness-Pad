@@ -25,8 +25,8 @@ import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.*
 
-private val accent=Color(0xff125f52)
-private val paper=Color(0xffeff6f4)
+private val accent=Color(0xff294e88)
+private val paper=Color(0xffeff3fa)
 internal fun syncSummary(b:InkBoard):String {
     val link=b.link
     if(link.prompt.isEmpty()) return if(b.notebook.waiting>0) "${b.notebook.waiting} 篇待同步" else "同步详情"
@@ -82,7 +82,7 @@ internal fun StudyPanel(b:InkBoard,modifier:Modifier=Modifier) {
     Row(modifier.fillMaxHeight().width((cfg.screenWidthDp*(if(full) .88f else d.width)).dp).background(paper)) {
         if(!full) Box(Modifier.width(12.dp).fillMaxHeight().pointerInput(pixels) {
             detectHorizontalDragGestures { _,dx -> d.width=(d.width-dx/pixels).coerceIn(.28f,.57f) }
-        },contentAlignment=Alignment.Center) { Box(Modifier.width(4.dp).height(60.dp).background(Color(0xff97bcb3),RoundedCornerShape(6.dp))) }
+        },contentAlignment=Alignment.Center) { Box(Modifier.width(4.dp).height(60.dp).background(Color(0xff8da7cf),RoundedCornerShape(6.dp))) }
         Column(Modifier.fillMaxSize().padding(10.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Text(panel.title,Modifier.weight(1f),color=accent,fontWeight=FontWeight.Bold,fontSize=19.sp)
@@ -134,7 +134,7 @@ internal fun StudyPanel(b:InkBoard,modifier:Modifier=Modifier) {
     var error by remember(stamp,label) { mutableStateOf("") }
     Text("答案 · "+summary.ifBlank { if(b.roles.final>0) "手写解法" else "未填写" },maxLines=4)
     Text("最终解法 ${b.roles.final} · 草稿 ${b.roles.draft} · 作废 ${b.roles.discarded}",fontSize=14.sp)
-    TextButton(onClick=b::flipRoles){ Text(if(b.showRoles) "恢复原色" else "查看分类 · 绿为最终，蓝为草稿，红为作废") }
+    TextButton(onClick=b::flipRoles){ Text(if(b.showRoles) "恢复原色" else "查看分类 · 紫为最终，蓝为草稿，红为作废") }
     DisposableEffect(Unit) { onDispose { if(b.showRoles) b.flipRoles() } }
     LaunchedEffect(stamp,valid) {
         if(!valid || b.count==0) return@LaunchedEffect

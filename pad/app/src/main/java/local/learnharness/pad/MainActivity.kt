@@ -35,11 +35,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
-private val pine = Color(0xff125f52)
-private val ink = Color(0xff213331)
-private val mint = Color(0xffdef3e9)
-private val muted = Color(0xff58706d)
-private val rule = Color(0xffdfe8e6)
+private val navy = Color(0xff294e88)
+private val ink = Color(0xff202b40)
+private val paleBlue = Color(0xffe2ebfa)
+private val muted = Color(0xff5b687f)
+private val rule = Color(0xffdee4ee)
 private val curve = RoundedCornerShape(12.dp)
 private enum class QuestionPane { PROMPT, FEEDBACK, CLOSED }
 
@@ -50,9 +50,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         board = InkBoard(this)
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(primary = pine, surface = Color.White, onSurface = ink,
-                secondaryContainer = mint, onSecondaryContainer = pine, surfaceContainerHigh = Color.White,
-                surfaceContainer = Color(0xfff4f7f6), outline = Color(0xff82938f), outlineVariant = rule,
+            MaterialTheme(colorScheme = lightColorScheme(primary = navy, surface = Color.White, onSurface = ink,
+                secondaryContainer = paleBlue, onSecondaryContainer = navy, surfaceContainerHigh = Color.White,
+                surfaceContainer = Color(0xfff6f8fc), outline = Color(0xff8290a7), outlineVariant = rule,
                 onSurfaceVariant = muted, error = Color(0xff9e473c)),
                 shapes = Shapes(small=RoundedCornerShape(8.dp),medium=curve,large=RoundedCornerShape(16.dp),extraLarge=RoundedCornerShape(18.dp)),
                 typography = Typography(bodyLarge=androidx.compose.ui.text.TextStyle(fontSize=16.sp,lineHeight=25.sp),
@@ -75,7 +75,7 @@ class MainActivity : ComponentActivity() {
                 val choicesInRail=split && link.answers.choices!=null && !previous
                 if(split) {
                     Column(Modifier.width((cfg.screenWidthDp*.31f).coerceIn(320f,440f).dp)
-                        .fillMaxHeight().background(Color(0xfff6f9f8))) {
+                        .fillMaxHeight().background(Color(0xfff6f8fc))) {
                         Box(Modifier.weight(1f)) { QuestionStrip(board,pane,true) { pane=it } }
                         if(choicesInRail) AnswerDock(board,false,true) { pane=QuestionPane.PROMPT }
                     }
@@ -139,17 +139,17 @@ private fun QuestionStrip(board: InkBoard, pane: QuestionPane, rail:Boolean, sel
     var menu by remember { mutableStateOf(false) }
     val prior=reading && reply==null && shown!=null
     val typing=WindowInsets.ime.getBottom(LocalDensity.current)>0 && link.written.kind.isNotEmpty()
-    Column(Modifier.fillMaxWidth().background(Color(0xfff6f9f8)).padding(horizontal=if(rail) 14.dp else 8.dp)) {
+    Column(Modifier.fillMaxWidth().background(Color(0xfff6f8fc)).padding(horizontal=if(rail) 14.dp else 8.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
                 TextButton(onClick={select(if(expanded && !rail) QuestionPane.CLOSED else QuestionPane.PROMPT)}) {
-                    Text("题干",color=if(expanded)pine else muted,fontWeight=if(expanded) FontWeight.Bold else FontWeight.Normal)
+                    Text("题干",color=if(expanded)navy else muted,fontWeight=if(expanded) FontWeight.Bold else FontWeight.Normal)
                 }
                 if(shown!=null) TextButton(onClick={
                     focus.clearFocus(force=true)
                     if(reply==null && board.desk.side==Side.PREVIEW) board.desk.side=null
                     select(if(reading) QuestionPane.PROMPT else QuestionPane.FEEDBACK)
-                }) { Text(if(reply==null) "上题反馈" else "AI 反馈",color=if(reading)pine else muted,
+                }) { Text(if(reply==null) "上题反馈" else "AI 反馈",color=if(reading)navy else muted,
                     fontWeight=if(reading)FontWeight.Bold else FontWeight.Normal) }
                 if(link.hasFigure && reply?.next==null) TextButton(onClick=link::locateFigure){Text("题图")}
             }
@@ -185,7 +185,7 @@ private fun QuestionStrip(board: InkBoard, pane: QuestionPane, rail:Boolean, sel
             reading && reply!=null && reply.phase!="done" -> reply.label
             else -> ""
         }
-        if(notice.isNotEmpty()) Text(notice,color=if(link.connected)pine else Color(0xff99520e),fontSize=13.sp)
+        if(notice.isNotEmpty()) Text(notice,color=if(link.connected)navy else Color(0xff99520e),fontSize=13.sp)
         HorizontalDivider(color=rule)
         val limit=if(rail) 2400 else if(typing) 76 else 156
         if(pane!=QuestionPane.CLOSED) Box((if(rail)Modifier.weight(1f) else Modifier).fillMaxWidth().padding(vertical=8.dp)){
@@ -235,9 +235,9 @@ private fun IconLine(symbol: Glyph, tint: Color) {
 @Composable
 private fun Tool(name: String, icon: Glyph, active: Boolean = false, enabled: Boolean = true,
                  label: Boolean = false, click: () -> Unit) {
-    val tint = if (!enabled) Color(0xffbfcac8) else if (active) pine else ink
+    val tint = if (!enabled) Color(0xffc5d0df) else if (active) navy else ink
     Row(Modifier.height(48.dp).widthIn(min = 48.dp).clip(curve)
-        .background(if (active) mint else Color.Transparent)
+        .background(if (active) paleBlue else Color.Transparent)
         .semantics { contentDescription = name; selected = active }
         .clickable(enabled = enabled, onClick = click).padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
@@ -280,7 +280,7 @@ private fun Toolbar(b: InkBoard) {
                     val moving = dragging == i
                     Column(Modifier.width(itemWidth).height(48.dp).zIndex(if (moving) 1f else 0f)
                         .offset { IntOffset(if (moving) offset.roundToInt() else 0, 0) }
-                        .clip(curve).background(if (moving) Color(0xffcce4ff) else if (active) mint else Color.White)
+                        .clip(curve).background(if (moving) Color(0xffcce4ff) else if (active) paleBlue else Color.White)
                         .semantics { contentDescription = "第${i+1}支${pen.type.label}"; selected = active }
                         .pointerInput(pens.pens, i, step) {
                             detectDragGesturesAfterLongPress(
@@ -333,13 +333,13 @@ private fun MathStrip(b: InkBoard) {
     val m = b.math
     val chosen = m.figure
     val scroll = rememberScrollState()
-    Column(Modifier.fillMaxWidth().background(Color(0xfff2f7f5))) {
+    Column(Modifier.fillMaxWidth().background(Color(0xffeff3fa))) {
         Row(Modifier.fillMaxWidth().horizontalScroll(scroll).padding(horizontal = 8.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Figure.entries.forEach { f ->
                 val active = f == chosen
                 Box(Modifier.height(42.dp).widthIn(min = 56.dp).clip(curve)
-                    .background(if (active) pine else Color.Transparent)
+                    .background(if (active) navy else Color.Transparent)
                     .semantics { selected = active }
                     .clickable { b.mathTool(f) }.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
                     Text(f.label, color = if (active) Color.White else ink, fontSize = 14.sp,
@@ -387,9 +387,9 @@ private fun MathStrip(b: InkBoard) {
 @Composable
 private fun SelectedTools(b: InkBoard) {
     val sel = b.selection
-    Row(Modifier.fillMaxWidth().background(Color(0xffeff8f5)).horizontalScroll(rememberScrollState())
+    Row(Modifier.fillMaxWidth().background(Color(0xffeff3fa)).horizontalScroll(rememberScrollState())
         .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("已选 ${sel.items.size} 笔", color = pine, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text("已选 ${sel.items.size} 笔", color = navy, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         if (b.link.prompt.isNotEmpty()) {
             for (role in StepRole.entries) {
                 val marked=sel.items.values.all { it.role==role }
@@ -423,7 +423,7 @@ private fun Palette(colors: List<Long>, current: Int?, choose: (Int) -> Unit) {
             val chosen = color.toInt() == current
             Box(Modifier.size(42.dp).clip(CircleShape).clickable { choose(color.toInt()) }
                 .semantics { contentDescription = "颜色 ${i+1}"; selected = chosen }
-                .border(2.dp, if (chosen) pine else Color.Transparent, CircleShape)
+                .border(2.dp, if (chosen) navy else Color.Transparent, CircleShape)
                 .padding(7.dp).background(Color(color), CircleShape))
         }
     }
@@ -435,7 +435,7 @@ private fun Choices(labels: List<String>, selected: Int, scrollable: Boolean = t
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         labels.forEachIndexed { i, name ->
             FilterChip(selected == i, onClick = { choose(i) }, label = { Text(name) },
-                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = mint, selectedLabelColor = pine))
+                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = paleBlue, selectedLabelColor = navy))
         }
     }
 }
@@ -523,7 +523,7 @@ private fun FeedbackSettings(b: InkBoard) {
     val f = b.feedback
     val context = LocalContext.current
     val sample = remember { InkBoard(context,true,b) }
-    Text("手写笔反馈", color = pine, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+    Text("手写笔反馈", color = navy, fontWeight = FontWeight.Bold, fontSize = 16.sp)
     Text(f.status, Modifier.padding(top = 6.dp), color = muted, fontSize = 13.sp)
     if (f.available) {
         Check("笔身振动",f.hapticsOn,f::haptics)
@@ -621,6 +621,10 @@ private fun Panels(b: InkBoard) {
                             }
                             FeedbackSettings(b)
                             Text("再点当前笔调节参数，长按拖动可排序。", color = muted, fontSize = 13.sp)
+                            Check("等宽笔轻防抖",o.steady) { b.configure(o.copy(steady = it)) }
+                            Check("预测笔迹预览",o.predict) { b.configure(o.copy(predict = it)) }
+                            Text("慢写时轻微稳线，快写与转折减弱。关闭轻防抖并将笔的平滑度设为 0，可保留原始轨迹。预测只影响落笔预览。",
+                                color = muted, fontSize = 13.sp)
                             Check("停笔半秒识别直线与图形",b.math.recognizeHold) { b.math.toggleHold() }
                             Check("工具栏放在底部",o.bottom) { b.configure(o.copy(bottom = it)) }
                             Check("双指轻点撤销",o.undo) { b.configure(o.copy(undo = it)) }
@@ -628,7 +632,7 @@ private fun Panels(b: InkBoard) {
                             Check("单指长按唤出快捷工具",o.quick) { b.configure(o.copy(quick = it)) }
                             Check("来回涂抹删除普通笔迹",o.scribble) { b.configure(o.copy(scribble = it)) }
                             HorizontalDivider(color = rule)
-                            Text("按住笔键落笔", Modifier.padding(top = 14.dp), color = pine)
+                            Text("按住笔键落笔", Modifier.padding(top = 14.dp), color = navy)
                             Choices(PenButton.entries.map { it.label },o.key.ordinal) { b.configure(o.copy(key = PenButton.entries[it])) }
                             Check("双击笔键切换上一支笔",o.doubleKey) { b.configure(o.copy(doubleKey = it)) }
                             Text("点工具栏的锁可停用画布手势，手写笔仍可用。三指轻点无响应时，点工具栏的恢复箭头。", color = muted, fontSize = 13.sp)
@@ -652,9 +656,9 @@ private fun Panels(b: InkBoard) {
 @Composable
 private fun Footer(b: InkBoard, reopen:Boolean, open:()->Unit) {
     if (b.showStats) {
-        Column(Modifier.fillMaxWidth().background(Color(0xfff3f8f6)).padding(horizontal = 20.dp, vertical = 10.dp)) {
+        Column(Modifier.fillMaxWidth().background(Color(0xfff6f8fc)).padding(horizontal = 20.dp, vertical = 10.dp)) {
             Text("${android.os.Build.MODEL}  ·  Android ${android.os.Build.VERSION.RELEASE}    /    ${b.stats}",
-                fontSize = 14.sp, color = pine, fontWeight = FontWeight.Medium)
+                fontSize = 14.sp, color = navy, fontWeight = FontWeight.Medium)
             Text("压力峰值按每笔记录。倾角或按键为 0 时，可能是设备未上报。", color = muted, fontSize = 12.sp)
         }
     }
@@ -712,7 +716,7 @@ private fun Footer(b: InkBoard, reopen:Boolean, open:()->Unit) {
     val color=if(failed || study && !b.link.connected)Color(0xff9e473c) else muted
     Row(Modifier.height(48.dp).clickable{b.desk.open(Side.STATUS)}.padding(horizontal=10.dp),
         verticalAlignment=Alignment.CenterVertically) {
-        Box(Modifier.size(7.dp).background(if(text=="已同步")pine else color,CircleShape))
+        Box(Modifier.size(7.dp).background(if(text=="已同步")navy else color,CircleShape))
         Text("  "+text+if(narrow)"" else " · ${b.count} 笔",color=color,fontSize=13.sp,maxLines=1)
     }
 }

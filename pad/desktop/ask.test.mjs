@@ -56,6 +56,9 @@ test("replayed chunks, lost responses and renewed polls do not repeat a billed t
   const request=calls[0];
   assert.equal(request.purpose,"user");
   assert.equal(request.model.id,"side");
+  assert.match(request.context.systemPrompt,/先讲他圈的那一步/);
+  assert.match(request.context.systemPrompt,/不寒暄/);
+  assert.doesNotMatch(JSON.stringify(request.context.messages),/先讲他圈的那一步/);
   assert.equal(request.context.messages[0].content.filter(x=>x.type==="image").length,3);
   assert.doesNotMatch(JSON.stringify(request.context),/PRIVATE/);
   release();await until("done");

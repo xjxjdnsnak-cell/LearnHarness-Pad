@@ -25,9 +25,9 @@ internal data class NoteDraft(val note: Note, val source: NoteSource? = null,
                          val ink: Map<Long,Line> = emptyMap(), val camera: Camera? = null,
                          val answer:String="",val turns:String="",val resume:org.json.JSONObject?=null)
 
-private val green = Color(0xff125f52)
-private val soft = Color(0xfff1f7f5)
-private val faint = Color(0xff59716c)
+private val navy = Color(0xff294e88)
+private val soft = Color(0xffeff3fa)
+private val faint = Color(0xff5b687f)
 private val shape = RoundedCornerShape(14.dp)
 
 private fun InkBoard.alert(message: String) = Toast.makeText(context,message,Toast.LENGTH_SHORT).show()
@@ -52,7 +52,7 @@ internal fun NoteHeader(b: InkBoard,note: Note) = key(note.uid) {
     Column(Modifier.fillMaxWidth().background(soft).padding(horizontal=18.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically) {
             Text(b.notebook.projects.resolve(note.project).name+"  /  "+note.title,
-                Modifier.weight(1f),color=green,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
+                Modifier.weight(1f),color=navy,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
             if (b.figure != null) TextButton(onClick=b::locateFigure) { Text("定位题图") }
             fun toggle(label: String) { tab = if (tab == label) "" else label }
             if (note.body.isNotEmpty()) TextButton(onClick={ toggle("正文") }) { Text(if(tab=="正文") "收起正文" else "正文") }
@@ -170,7 +170,7 @@ private fun Editor(b: InkBoard,draft: NoteDraft) {
                     if(draft.turns.isNotBlank()) part("追问记录",includeTurns){includeTurns=it}
                 }
                 if(desk.error.isNotEmpty()) Text(desk.error,color=Color.Red)
-                if(old!=null) Text("已恢复本机草稿 · 原稿仍保留",color=green)
+                if(old!=null) Text("已恢复本机草稿 · 原稿仍保留",color=navy)
                 if (book.error.isNotEmpty()) Text(book.error,color=Color.Red)
             }
         },
@@ -230,17 +230,17 @@ private fun Library(b: InkBoard) {
             Row {
                 Column(Modifier.fillMaxHeight().width(224.dp).background(soft)
                     .verticalScroll(rememberScrollState()).padding(14.dp)) {
-                    Text("项目笔记",Modifier.padding(12.dp),fontWeight=FontWeight.Bold,fontSize=22.sp,color=green)
+                    Text("项目笔记",Modifier.padding(12.dp),fontWeight=FontWeight.Bold,fontSize=22.sp,color=navy)
                     @Composable fun entry(name: String,count: Int,folder: Project? = null) {
                         val chosen=if (folder==null) name==section else section=="项目" && folder==selected
                         Surface(onClick={
                             section=if (folder==null) name else "项目"
                             project=folder?.id.orEmpty()
                             query=""
-                        },shape=shape,color=if(chosen) green else Color.Transparent) {
+                        },shape=shape,color=if(chosen) navy else Color.Transparent) {
                             Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
                                 Text(name,Modifier.weight(1f),maxLines=2,overflow=TextOverflow.Ellipsis,
-                                    color=if(chosen) Color.White else green,fontWeight=FontWeight.Medium)
+                                    color=if(chosen) Color.White else navy,fontWeight=FontWeight.Medium)
                                 Text("$count",color=if(chosen) Color.White else faint,fontSize=13.sp)
                             }
                         }
@@ -288,7 +288,7 @@ private fun Library(b: InkBoard) {
                             TextButton(onClick={b.desk.resume(uid){ b.draft=it }}) { Text("继续编辑草稿 · "+b.desk.drafts[uid].orEmpty().ifBlank{"未命名"}) }
                         }
                         items(visible,key={it.uid}) { n ->
-                            Surface(shape=shape,border=if(cards) BorderStroke(1.dp,Color(0xffdce8e5)) else null,
+                            Surface(shape=shape,border=if(cards) BorderStroke(1.dp,Color(0xffdee4ee)) else null,
                                 color=if(n.uid==b.currentNote?.uid) soft else Color.White) {
                                 Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically) {
                                     if(n.count>0 || cards) Box(Modifier.size(if(cards) 132.dp else 62.dp).clickable(enabled=!trash){b.openPaper(n.uid)}) { NoteImage(book,n,true) }
@@ -299,7 +299,7 @@ private fun Library(b: InkBoard) {
                                             TextButton(onClick={compare=n.uid}){Text("对比并处理冲突")}
                                         Text(book.projects.resolve(n.project).name+"  ·  "+date.format(Date(n.modified))+"  ·  "+n.count+" 笔",
                                             color=faint,fontSize=12.sp)
-                                        if(n.tags.isNotEmpty()) Text("#"+n.tags.replace(" ","  #"),color=green,fontSize=13.sp)
+                                        if(n.tags.isNotEmpty()) Text("#"+n.tags.replace(" ","  #"),color=navy,fontSize=13.sp)
                                     }
                                     if (trash) TextButton(onClick={ book.edit(n,n.copy(trash=false)) }) { Text("恢复") }
                                     else {

@@ -25,8 +25,8 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private val green = Color(0xff125f52)
-private val subtle = Color(0xff516c67)
+private val navy = Color(0xff294e88)
+private val subtle = Color(0xff5b687f)
 private val corner = RoundedCornerShape(12.dp)
 
 @Composable
@@ -35,11 +35,11 @@ internal fun RegionToolbar(session: RegionCapture, link: PadLink, exit: () -> Un
     val count=refs.items.size
     val free=session.pointer<0
     BackHandler(enabled=!refs.preview) { exit() }
-    Row(Modifier.fillMaxWidth().background(Color(0xffedf7f4)).padding(horizontal=14.dp,vertical=6.dp)
+    Row(Modifier.fillMaxWidth().background(Color(0xffeff3fa)).padding(horizontal=14.dp,vertical=6.dp)
         .height(48.dp),verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.spacedBy(10.dp)) {
         TextButton(onClick=exit) { Text("退出圈选") }
-        Text("已圈 $count 处",color=green,fontWeight=FontWeight.Bold)
+        Text("已圈 $count 处",color=navy,fontWeight=FontWeight.Bold)
         Text(refs.message.ifEmpty {
             when {
                 link.prompt.isEmpty() -> "仅本机预览 · 连接电脑题目后可向 AI 追问"
@@ -100,9 +100,9 @@ internal fun ColumnScope.AnswerPanel(chat: PictureChat, link: PadLink) {
             "stopped" -> if (link.connected) "已停止" else "已停止接收 · 重连后通知电脑"
             "error" -> chat.error
             else -> "回答完成 · 可继续追问"
-        },color=if (chat.error.isEmpty()) green else Color(0xffa1392e),fontWeight=FontWeight.Bold)
+        },color=if (chat.error.isEmpty()) navy else Color(0xffa1392e),fontWeight=FontWeight.Bold)
         var expanded by remember(chat.question){mutableStateOf(false)}
-        Text(chat.question,Modifier.fillMaxWidth().clip(corner).background(Color(0xffeff5f3))
+        Text(chat.question,Modifier.fillMaxWidth().clip(corner).background(Color(0xffeff3fa))
             .clickable {expanded=!expanded}.padding(12.dp),color=subtle,maxLines=if(expanded)6 else 2,
             overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         if (chat.answer.isNotEmpty()) key(chat.question) { QuestionMarkdown(chat.answer,980) }
@@ -118,7 +118,7 @@ internal fun AskControls(chat: PictureChat, link: PadLink, source: CaptureSource
         val options=listOf("这一步为什么？","这几处有什么关系？","我哪里算错了？","只给提示")
         for (option in options) {
             Text(option,Modifier.clip(corner).background(Color.White).clickable { chat.input=option }
-                .padding(horizontal=14.dp,vertical=9.dp),fontSize=14.sp,color=green)
+                .padding(horizontal=14.dp,vertical=9.dp),fontSize=14.sp,color=navy)
         }
         if (chat.phase=="error" || chat.phase=="stopped")
             TextButton(onClick={ chat.input=chat.question }) { Text("填回问题") }
