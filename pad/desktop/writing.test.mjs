@@ -79,3 +79,21 @@ test("background notebook sync only confirms a version after persisting its comp
   assert.equal(requests[1].confirm,undefined);
   assert.deepEqual(requests[2].confirm,entry);
 });
+
+test("changing quiz confidence leaves unfinished text alone and cancels a stale submit",()=>{
+  const f=mount();
+  f.input.question.kind="quiz";
+  f.root.insertAdjacentHTML("beforeend",'<input data-testid="confidence-slider" type="range" value="30">');
+  const slider=f.root.querySelector("input");
+  const initial=f.offer();
+  assert.equal(initial.confidence,30);
+  assert.equal(f.apply({token:initial.token,confidence:100}),"confidence");
+  assert.equal(slider.value,"100");
+  const next=f.offer();
+  slider.value="50";
+  f.apply({token:next.token,text:next.text,submit:true,version:"v2"});
+  assert.equal(f.clicks(),0);
+  assert.equal(f.field.textContent,"");
+  f.input.question.kind="ask";
+  assert.equal(f.offer().confidence,undefined);
+});

@@ -59,7 +59,7 @@ private class QuestionView(context: Context) : WebView(context) {
     private val points = mutableListOf<Dot>()
     private val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style=Paint.Style.STROKE
-        color=0xff008375.toInt()
+        color=0xff3768ad.toInt()
         strokeWidth=2.2f*resources.displayMetrics.density
         strokeCap=Paint.Cap.ROUND
         strokeJoin=Paint.Join.ROUND

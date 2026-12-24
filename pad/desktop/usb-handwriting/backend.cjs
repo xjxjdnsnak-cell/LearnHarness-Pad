@@ -41,6 +41,11 @@ function request(input) {
       typeof known !== "string" || known.length > 80 ||
       (op === "sync" && (typeof prompt !== "string" || !prompt.trim() || prompt.length > 16000)))
     throw new Error("题目过长或标识不完整");
+  const confidence = offer => {
+    if (offer.confidence===undefined) return {};
+    if (![0,30,50,70,90,100].includes(offer.confidence)) throw Error("把握度无效");
+    return {confidence:offer.confidence};
+  };
   let choices;
   if (op==="sync" && input.choices) {
     const {token,size,multi,selected,ready}=input.choices;
@@ -48,14 +53,14 @@ function request(input) {
         typeof multi!=="boolean" || typeof ready!=="boolean" || !Array.isArray(selected) ||
         selected.length>(multi?size:1) || !selected.every(i=>Number.isInteger(i) && i>=0 && i<size))
       throw new Error("选项状态无效");
-    choices={token,size,multi,selected,ready};
+    choices={token,size,multi,selected,ready,...confidence(input.choices)};
   }
   let writing;
   if(op==="sync" && input.writing) {
     const {token,text,kind,ready}=input.writing;
     if(!uuid.test(token) || !["text","thinking"].includes(kind) || typeof text!=="string" ||
        text.length>16000 || typeof ready!=="boolean") throw Error("答案状态无效");
-    writing={token,text,kind,ready};
+    writing={token,text,kind,ready,...confidence(input.writing)};
   }
   let feedback;
   if (op==="sync" && input.feedback) {
@@ -94,6 +99,15 @@ function exchange(link, message) {
 function activate(ctx) {
   const notes = new Notes(ctx);
   const ask = new PictureAsk(ctx);
+  // Grading stays in the native session. Never put style instructions into the learner's answer.
+  const removeTeaching = ctx.registerInstructions?.({
+    agents:["teacher","practice","prober"],
+    text:`仅在讲解习题或回应作答时适用。用学生正在使用的语言，直接接着他的思路讲。先说最有帮助的一点，再按需要展开。用具体的式子、条件或图中位置代替抽象评语。
+如果做错了，找出能确认的第一处错误，写清这一步为何不成立、怎样改。做对了，点出决定答案的那一步就好。学生拿不准时，给一个能自己检验的办法。把握度不代表对错。
+区分提交答案、试算和已作废的尝试。证据不足就指出缺哪一步，别虚构学生的想法。学生问局部就解答局部，需要完整推导时再逐步写清。
+不用“问得好”“我们一步步来”开场，不重复题干，不例行夸奖、打分、分栏总结或邀请继续提问。保留课程规定的评测、提问和反馈要求。
+例如看到 $(a+b)^2=a^2+b^2$，可以说“这里漏了两项。把 $(a+b)(a+b)$ 乘开，前后各有一个 $ab$，合起来就是 $2ab$。”`
+  });
   const pair = ctx.dataDirectory && path.join(ctx.dataDirectory,"wireless.json");
   const paired = pair && existsSync(pair);
   const lan=pair && new Lan(ctx.dataDirectory,ctx.events && (event=>ctx.events.emit("ink",event)));
@@ -305,7 +319,7 @@ function activate(ctx) {
     queue = next.catch(() => {});
     return next;
   });
-  return () => { disposed = true; ask.clear(); unregister(); return queue.then(()=>{ir?.stop();lan?.stop();roam?.stop();remote?.close();return disconnect();}); };
+  return () => { disposed = true; removeTeaching?.(); ask.clear(); unregister(); return queue.then(()=>{ir?.stop();lan?.stop();roam?.stop();remote?.close();return disconnect();}); };
 }
 
 module.exports = { activate };

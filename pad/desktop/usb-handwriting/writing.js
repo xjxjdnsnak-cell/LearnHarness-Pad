@@ -1,3 +1,4 @@
+import { confidenceOffer, setConfidence } from "./choices.js";
 // Use the host's own PathInput and submit control. No direct calls to grading
 // or network APIs, and never replace an editor containing a path/citation chip.
 const observed=new WeakSet(), composing=new WeakSet();
@@ -20,7 +21,7 @@ function current(doc,page,input) {
     field.addEventListener("compositionend",()=>composing.delete(field));
   }
   if(composing.has(field)) return;
-  return {field,submit,kind:practice?"thinking":"text",text,ready:!submit.disabled};
+  return {root,field,submit,kind:practice?"thinking":"text",text,ready:!submit.disabled};
 }
 
 export class WritingBridge {
@@ -28,16 +29,21 @@ export class WritingBridge {
     const live=current(doc,page,input);
     if(!live) { this.last=undefined; return; }
     const {field,kind,text,ready}=live;
-    const key=JSON.stringify([page.identity,page.prompt,kind,text,ready]);
+    const extra=input.question?.kind==="quiz" ? confidenceOffer(live.root) : {};
+    const key=JSON.stringify([page.identity,page.prompt,kind,text,ready,extra]);
     if(this.last?.key!==key || this.last?.field!==field)
-      this.last={field,key,offer:{token:crypto.randomUUID(),kind,text,ready}};
+      this.last={field,key,offer:{token:crypto.randomUUID(),kind,text,ready,...extra}};
     return this.last.offer;
   }
   apply(doc,page,input,edit,version) {
     const ticket=this.last?.offer;
     if(!ticket || ticket.token!==edit?.token || this.offer(doc,page,input)!==ticket) return;
-    const {field,submit}=current(doc,page,input);
+    const {root,field,submit}=current(doc,page,input);
     this.last=undefined;
+    if (Object.hasOwn(edit,"confidence")) {
+      if (edit.submit!==undefined || edit.text!==undefined) return;
+      return setConfidence(root,ticket,edit.confidence);
+    }
     if(edit.submit===true) {
       if(!ticket.ready || edit.version!==version || ticket.text!==edit.text) return;
       submit.click();

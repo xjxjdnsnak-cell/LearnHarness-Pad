@@ -124,6 +124,7 @@ internal class PadLink(private val board: InkBoard) {
     private var selected by mutableStateOf("")
     fun answerSummary()=if(answers.choices!=null) selected else written.text.ifBlank { selected }
     val answers = AnswerControl()
+    val confidence = ConfidenceControl()
     val feedback = FeedbackState()
     val quotes = ReaderQuotes()
     var supportsQuotes by mutableStateOf(false)
@@ -137,6 +138,7 @@ internal class PadLink(private val board: InkBoard) {
         quotes.chat.disconnected()
         written.lost()
         answers.cancel()
+        confidence.reset()
         feedback.cancel()
     }
     private val offline = Runnable { lost(); wireless.live.stop() }
@@ -181,7 +183,7 @@ internal class PadLink(private val board: InkBoard) {
         declined = owner
         askToken = ""
         quotes.clear()
-        answers.reset()
+        answers.reset(); confidence.reset()
         written.reset()
         selected=""
         board.previous=null
@@ -233,7 +235,7 @@ internal class PadLink(private val board: InkBoard) {
             if (page != key || request.has("project")) project = request.optString("project")
             if (remote) wireless.watch(request) else wireless.live.stop()
             if (page != key || owner != client || text != prompt) {
-                answers.reset()
+                answers.reset(); confidence.reset()
                 written.reset()
                 selected=""
                 desk.loadHistory(key)
@@ -262,14 +264,25 @@ internal class PadLink(private val board: InkBoard) {
         if(offer!=null) selected=offer.selected.sorted().joinToString("、") { ('A'+it).toString() }
         acknowledged=request.optString("known")
         if(feedback.current!=null) { answers.confirm(); written.confirm() }
+        val writing = request.optJSONObject("writing")
+        val source = if (feedback.current != null || answers.accepted) null
+            else request.optJSONObject("choices") ?: writing
+        val token = source?.optString("token")
+        val level = confidence.sync(token, source?.optInt("confidence",-1))
+        val adjustment = level?.let { JSONObject().put("token",token).put("confidence",it) }
         val tap = answers.sync(offer,ready)
-        val write=if(feedback.current==null && !answers.accepted) written.sync(page,request.optJSONObject("writing"),frame.version,ready) else null
+        val write = when {
+            feedback.current!=null || answers.accepted -> null
+            offer==null && adjustment!=null -> adjustment
+            confidence.pending!=null -> null
+            else -> written.sync(page,writing,frame.version,ready)
+        }
         val ask = request.optJSONObject("ask")
         askToken = ask?.optString("token").orEmpty()
         supportsQuotes = ask?.optBoolean("quotes")==true
         supportsMixed = ask?.optBoolean("mixed")==true
-        return frame.copy(retry=desk.retry,write=write,background=ready && !quotes.chat.busy && tap==null && write==null,ask=quotes.chat.sync(ask),
-            tap = tap?.let { JSONObject().put("token",requireNotNull(offer).token).put("index",it).put("version",frame.version) },
+        return frame.copy(retry=desk.retry,write=write,background=ready && !quotes.chat.busy && tap==null && adjustment==null && write==null,ask=quotes.chat.sync(ask),
+            tap = if (offer!=null && adjustment!=null) adjustment else tap?.let { JSONObject().put("token",requireNotNull(offer).token).put("index",it).put("version",frame.version) },
             feedbackRevision = feedback.current?.revision, advance = if (ready) feedback.request else null)
     }
 

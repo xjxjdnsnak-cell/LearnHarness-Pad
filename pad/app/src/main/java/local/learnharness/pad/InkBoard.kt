@@ -21,6 +21,7 @@ import kotlin.math.*
 enum class Panel { PEN, ADD, ERASER, SELECT, PAPER, SETTINGS, CLEAR, QUICK }
 
 class InkBoard(context: Context, private val preview: Boolean = false, owner: InkBoard? = null) : FrameLayout(context) {
+    private val previewOwner = owner
     private val store = Store.get(context)
     private val prefs = context.getSharedPreferences("view", Context.MODE_PRIVATE)
     internal val feedback: PenFeedback = owner?.feedback ?: PenFeedback(context,prefs)
@@ -56,7 +57,7 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
     private val tints=java.util.WeakHashMap<Line,Stroke>()
     private fun tint(line:Line) = tints.getOrPut(line) {
         val color=when(line.role) {
-            StepRole.FINAL -> 0xff147545
+            StepRole.FINAL -> 0xff7943ad
             StepRole.DRAFT -> 0xff2057c8
             StepRole.DISCARDED -> 0xffaf412a
         }
@@ -157,9 +158,9 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
     private var inLens = false
     private val corrections = mutableMapOf<InProgressStrokeId, Fit>()
     private val renderer = CanvasStrokeRenderer.create()
-    private val grid = Paint().apply { color = 0xffd9e5e5.toInt(); strokeWidth = 1.5f }
+    private val grid = Paint().apply { color = 0xffdee4ee.toInt(); strokeWidth = 1.5f }
     private val cursor = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xff148873.toInt()
+        color = 0xff3768ad.toInt()
         style = Paint.Style.STROKE
         strokeWidth = density
     }
@@ -267,6 +268,8 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
     private val wet = InProgressStrokesView(context)
     private val pending = mutableMapOf<InProgressStrokeId, Pair<Favorite,StepRole>>()
     private var predictor: MotionEventPredictor? = null
+    private var lastTipX = 0f
+    private var lastTipY = 0f
     private var input: InputFilter? = null
     private var active = -1
     private var mode = Mode.WRITE
@@ -606,7 +609,9 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
                 inverse.setTranslate(-inputCamera.dx*density,-inputCamera.dy*density)
                 val scale = 1f/(inputCamera.scale*density)
                 inverse.postScale(scale,scale)
-                input = if (pen.smooth > 0 || pen.type == Pen.INK) InputFilter(pen,density) else null
+                val tuning = previewOwner?.options ?: options
+                val steady = tuning.steady && pen.type == Pen.MONO && pen.smooth == 0f
+                input = if (steady || pen.smooth > 0 || pen.type == Pen.INK) InputFilter(pen,density,steady) else null
                 val adjusted = input?.map(e,i)
                 val id = wet.startStroke(adjusted ?: e, active, pen.inkBrush, inverse)
                 adjusted?.recycle()
@@ -614,7 +619,9 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
                 awaitingInk=pending.size
                 activeStroke = id
                 if (onQuestion) link.wireless.live.begin(id,pen,p,e.eventTime)
-                predictor = if (e.pointerCount == 1) MotionEventPredictor.newInstance(this) else null
+                lastTipX = e.getX(i)
+                lastTipY = e.getY(i)
+                predictor = if (tuning.predict && e.pointerCount == 1) MotionEventPredictor.newInstance(this) else null
             }
         }
         // Wake the Ink surface even when the rest of the window is idle.
@@ -639,8 +646,18 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
         val adjusted = input?.map(e,i)
         val predicted = predictor?.predict()
         val pi = predicted?.findPointerIndex(active) ?: -1
-        val future = if (predicted != null && pi >= 0) input?.map(predicted,pi,true) else null
-        wet.addToStroke(adjusted ?: e, active, future ?: predicted?.takeIf { pi >= 0 })
+        // Unbuffered input often has no historical samples, so retain the previous real tip.
+        val n = e.historySize-1
+        val x = e.getX(i)
+        val y = e.getY(i)
+        val dx = x - if (n >= 0) e.getHistoricalX(i,n) else lastTipX
+        val dy = y - if (n >= 0) e.getHistoricalY(i,n) else lastTipY
+        lastTipX = x
+        lastTipY = y
+        val preview = predicted?.takeIf { pi >= 0 && it.eventTime > e.eventTime &&
+            usePrediction(dx,dy,it.getX(pi)-x,it.getY(pi)-y,density) }
+        val future = preview?.let { input?.map(it,pi,true) }
+        wet.addToStroke(adjusted ?: e, active, future ?: preview)
         if (onQuestion) link.wireless.live.samples(adjusted ?: e,if (adjusted == null) i else 0,inputCamera,density,false)
         future?.recycle()
         predicted?.recycle()
