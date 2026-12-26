@@ -1,3 +1,12 @@
+.lh-pad-demo:not([hidden]) {
+  border-bottom: 1px solid var(--lh-line); padding: 10px 0;
+  color: inherit; font-size: 13px;
+}
+.lh-pad-demo > span { float:right; font-size:12px; color:var(--lh-accent); }
+.lh-pad-demo > div, .lh-pad-demo > select {
+  margin-top: 6px; color: var(--lh-soft); width: 100%; text-overflow: ellipsis; overflow: hidden;
+}
+.lh-pad-demo > select { padding: 6px; border: 1px solid var(--lh-line); border-radius: 6px; background: light-dark(#fff,#242528); }
 .lh-usb-open, .lh-usb-panel button {
   border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
   border-radius: 9px;

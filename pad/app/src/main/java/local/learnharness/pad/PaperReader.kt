@@ -209,7 +209,11 @@ internal fun QuestionStrip(board: InkBoard, pane: QuestionPane, rail:Boolean, ta
                         else if(!prior && !portrait && link.answers.accepted)Text("  已提交",fontSize=14.sp,color=muted)
                     }
                     if(shown.text.isNotBlank()) QuestionMarkdown(shown.text,limit,reply?.let{quotes},reply,"feedback",style="lecture")
-                    else Text(when(shown.phase){"done"->"这次没有文字讲解。";"error"->"请在电脑检查回复。";else->"等待讲解…"},color=muted)
+                    else Text(when {
+                        shown.phase=="error" -> "反馈中断，请在电脑检查回复。"
+                        prior || shown.phase=="done" -> "已提交，暂未收到这题的文字讲解。"
+                        else -> "等待讲解…"
+                    },color=muted)
                 }
             }
         }

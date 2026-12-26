@@ -126,6 +126,7 @@ internal class PadLink(private val board: InkBoard) {
     val desk get()=board.desk
     val questionKey get()=page
     val written=WrittenAnswer(desk.prefs)
+    val lesson=Lesson()
     val handIns=HandIns(desk.prefs)
     val checking get()=answers.uncertain || written.uncertain
     fun cancelQueuedSubmission() { answers.cancelQueued(); written.cancelQueued() }
@@ -170,10 +171,11 @@ internal class PadLink(private val board: InkBoard) {
     var hostVersion by mutableStateOf("")
         private set
     private var contact=""
-    private val expire=Runnable { forgetContact() }
-    private fun forgetContact() {
+    private val expire=Runnable { forgetContact(expired=true) }
+    private fun forgetContact(expired:Boolean=false) {
         main.removeCallbacks(expire)
         contact=""
+        if(expired) lesson.disconnected() else lesson.clear()
         idleBook.reset()
         standby=false
         hostVersion=""
@@ -188,7 +190,7 @@ internal class PadLink(private val board: InkBoard) {
         return wireless.identify(remote,request.optString("station"),client)
     }
     private fun lost() {
-        if(connected)forgetContact()
+        if(connected)forgetContact(expired=true)
         connected = false
         quotes.chat.disconnected()
         written.lost()
@@ -273,7 +275,9 @@ internal class PadLink(private val board: InkBoard) {
         if (op=="standby" || op=="access" || op=="notes") {
             check(!connected || owner == client) { "请先退出另一台电脑的联动" }
             check(board.correction==null) { "请先从订正副本返回本题" }
-            if(op=="standby" && owner==client)check(leave(keepContact=true)) { "请抬笔并等待保存" }
+            // The desktop can reopen a panel with a fresh owner after a
+            // disconnect. Never show its lesson on the old, offline answer.
+            if(op=="standby" && owner.isNotEmpty()) check(leave(keepContact=true)) { "请抬笔并等待保存" }
             idleBook.reset()
             val allowed=identify(request,remote,client)
             if(op!="notes" || request.optBoolean("probe"))return null
@@ -443,15 +447,18 @@ internal class PadLink(private val board: InkBoard) {
         }
         val task = FutureTask {
             check(active()) { "连接已关闭" }
-            handle(request,delta != null,decoded) to wireless.access.generation
+            val frame=handle(request,delta != null,decoded)
+            val op=request.optString("op")
+            val lessonReply=if(op=="sync" || op=="standby") lesson.exchange(request,op=="standby") else null
+            Triple(frame,wireless.access.generation,lessonReply)
         }
         main.post(task)
         return try {
-            val (frame,epoch) = task.get(2500,TimeUnit.MILLISECONDS)
+            val (frame,epoch,lessonReply) = task.get(2500,TimeUnit.MILLISECONDS)
             val op=request.getString("op")
             fun allowed()=active() && wireless.access.allowed(epoch)
             if(op=="standby" || op=="access" || op=="notes" && request.optBoolean("probe"))
-                return JSONObject().put("shareNotes",allowed()).put("ready",op=="standby")
+                return (lessonReply ?: JSONObject()).put("shareNotes",allowed()).put("ready",op=="standby")
             if(op=="notes") {
                 val reply=board.notebook.exchange(request,::allowed)
                 check(allowed()) { "已停止笔记同步" }
@@ -461,6 +468,7 @@ internal class PadLink(private val board: InkBoard) {
             val result=if (delta != null && op=="sync") delta.encode(frame, request.optString("known"))
                 else frame.encode(op=="read")
             if(op=="sync") {
+                lessonReply?.keys()?.forEach { key -> result.put(key,lessonReply.get(key)) }
                 if(!allowed())idleBook.reset()
                 else result.put("book",borrow(frame,request,epoch,::allowed))
                 result.put("shareNotes",allowed()).put("bookV1",true)

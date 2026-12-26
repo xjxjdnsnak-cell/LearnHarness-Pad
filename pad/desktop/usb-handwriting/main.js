@@ -4,6 +4,8 @@ import { startReview, updateReview, feedbackPacket } from "./feedback.js";
 import { WritingBridge } from "./writing.js";
 import { notebook } from "./notebook.js";
 import { pairing, connectionLabel } from "./pairing.js";
+import { PanelSession } from "./session.js";
+import { DemoShelf } from "./demos.js";
 
 // Only the learner-facing projection is sent. Never pass the transcript or a tool payload.
 export function identity(target) {
@@ -505,6 +507,7 @@ export function activate(ctx) {
     }
   }
   const controls = new Map();
+  const sessionView = state => current===state && state.session.read(controls.get(state.target));
   function close(state) {
     if (current !== state) return;
     current = undefined;
@@ -518,6 +521,7 @@ export function activate(ctx) {
 
   function changeBinding(state) {
     state.binding++;
+    state.check=undefined;
     state.choices.reset();
     state.writing.reset();
     state.watch=crypto.randomUUID();
@@ -552,7 +556,7 @@ export function activate(ctx) {
     const path=connectionLabel(frame)+(frame.shareNotes===false?" · 仅做题":frame.shareNotes?" · 含项目笔记":"");
     const receipt=sent ? "已随答案提交" : state.review ? (frame.count?"提交后有新笔迹":"已提交") :
       frame.count ? "电脑已收稿" : "";
-    state.ui?.show("平板已连接",state.page,state.preview,!controls.has(state.target) ? "请展开顶部更多菜单刷新题目，或加宽窗口以自动跟随" :
+    state.ui?.show("平板已连接",state.page,state.preview,
       state.review?.next ? "平板正在显示上题反馈，请在平板点「下一题」继续。" :
       state.figureError ||
         (state.figure && !frame.count ? "已同步题图，写下批注后会连同题图一起提交" : ""),true,path,receipt);
@@ -578,7 +582,7 @@ export function activate(ctx) {
   });
 
   function pictureContext(state) {
-    const view=controls.get(state.target)?.top.readContext();
+    const view=sessionView(state);
     if (current!==state || !state.page || view?.surface!=="session" ||
         project(view.view.input)?.identity!==state.page.identity) return;
     return {session:view.sessionId,view:view.view,inline:state.page.sources||[],present:!!state.figure};
@@ -627,17 +631,34 @@ export function activate(ctx) {
     let wait = 360;
     const show = (title,message,connected) => state.ui?.show(title,state.page,state.preview,message,connected);
     try {
-      const control = controls.get(state.target);
-      const top = control?.top;
+      const doc=state.session.doc;
+      if (!doc) return;
+      if(Date.now()>=(state.nextDemo || 0)) {
+        state.demos.refresh();
+        state.nextDemo=Date.now()+950;
+      }
       // The host takes a full immutable session snapshot on read. Don't clone
       // long histories at the (faster) ink preview rate.
-      const view = top && Date.now() >= state.nextView ? top.readContext() : undefined;
+      const view = Date.now() >= state.nextView ? sessionView(state) : undefined;
       if (view?.surface === "session" && view.sessionId === state.sessionId) {
         const snapshot=view.view;
         const candidate=project(snapshot.input);
+        // The host may remove the native dock between delivering an answer
+        // and its acceptance callback. Don't switch to standby in that gap.
+        const awaiting=state.prepared;
+        if(awaiting && (awaiting.signal.aborted || Date.now()>awaiting.until)) state.prepared=undefined;
+        // Very old hosts without a transcript have no review protocol.
         if (state.review && snapshot.transcript) {
           const review=state.review;
-          const action=!candidate && nextControl(control.button.ownerDocument,snapshot,review);
+          const action=!candidate && nextControl(doc,snapshot,review);
+          if (view.fromPanel && Date.now()>=(review.nextRead || 0)) {
+            review.nextRead=Date.now()+(review.text ? 1300 : 600);
+            const result=await ctx.call("exchange",{op:"panelReview",identity:review.page.identity,
+              before:review.before && [...review.before],problemId:review.problemId}).catch(()=>null);
+            if (current!==state || owner!==state.owner || state.browsing || state.review!==review) return;
+            if (result?.text) review.text=result.text;
+          }
+          if (view.fromPanel) snapshot.busy=!review.text && !action && !candidate;
           const pending=review.advancing;
           if(pending && candidate && candidate.identity!==review.page.identity &&
               (!pending.target || pending.target===candidate.identity)) {
@@ -657,18 +678,44 @@ export function activate(ctx) {
             if(review.advancing) review.phase="advancing";
             setPage(state,review.page);
           }
-        } else setPage(state,candidate);
+        } else if(!state.submitting && (!state.prepared || state.review)) {
+          if(state.review && candidate && candidate.identity!==state.page?.identity) {
+            state.review=state.prepared=undefined;
+          }
+          setPage(state,candidate);
+        }
         state.nextView = Date.now() + (state.review && (snapshot.busy || state.review.advancing) ? 300 : 900);
       }
       if (!state.page) {
         wait = 800;
         let ready;
-        if(top) {
-          try { ready=await ctx.call("exchange",{op:"standby",owner,usb:state.usb}); } catch {}
+        const pending=view || sessionView(state);
+        const reveal=pending?.view.input?.revealed===false && nextControl(doc,pending.view,{page:{}});
+        if (!reveal) state.check=undefined;
+        else if (state.check?.identity!==reveal.identity || state.check.button!==reveal.button)
+          state.check={...reveal,ticket:crypto.randomUUID()};
+        const check=state.check;
+        if(doc) {
+          try { ready=await ctx.call("exchange",{op:"standby",owner,usb:state.usb,
+            demo:state.demos.offer(),openCheck:check?.ticket}); } catch {}
           if(current!==state || owner!==state.owner || state.page || state.browsing)return;
-          wait=1600;
+          state.demos.receive(ready);
+          if(check && state.check===check && ready?.openCheck===check.ticket) {
+            state.check=undefined;
+            const live=sessionView(state)?.view;
+            const fresh=live?.input?.revealed===false && nextControl(doc,live,{page:{}});
+            if(fresh && fresh.button===check.button && fresh.identity===check.identity) {
+              fresh.button.click();
+              state.nextView=0;
+              wait=80;
+              return;
+            }
+          }
+          wait=ready?.needDemo ? 40 : check ? 420 : 1500;
         }
-        show(ready?.ready?"已连接 · 等待题目":"等待题目", top ? "打开一道可作答的题目后会自动显示在平板上" : "请在顶部更多菜单中打开平板手写",!!ready?.ready);
+        show(ready?.ready?"已连接 · 等待题目":"等待题目",
+          ready?.demoV1 && check ? "平板可点「打开题目」开始本次检验" :
+          state.demos.active && ready?.demoV1 ? "平板可打开互动演示" : "打开一道可作答的题目后会自动显示在平板上",!!ready?.ready);
         return;
       }
       const page = state.page;
@@ -690,9 +737,9 @@ export function activate(ctx) {
       const known=refresh ? "" : before;
       const review=state.review;
       const feedback=feedbackPacket(review);
-      const choices=state.choices.offer(control?.button.ownerDocument,review ? undefined : page);
-      const doc=control?.button.ownerDocument;
-      const liveInput=!review && !choices && top?.readContext();
+      const frozen=review || state.prepared;
+      const choices=state.choices.offer(doc,frozen ? undefined : page);
+      const liveInput=!frozen && !choices && sessionView(state);
       const editable=liveInput?.surface==="session" && liveInput.sessionId===state.sessionId && liveInput.view.input;
       const writing=state.writing.offer(doc,page,editable && project(editable)?.identity===page.identity ? editable : undefined);
       const retry=state.retryReceipt;
@@ -701,8 +748,17 @@ export function activate(ctx) {
         if(state.retryReceipt===retry)state.retryReceipt=undefined;
       }
       const frame = await ctx.call("exchange", {op:"sync", owner:state.owner, identity:page.identity,
-        prompt:page.prompt,rows:page.rows,figureId:state.figure?.id,known,launch,usb,choices,feedback,writing,
+        prompt:page.prompt,rows:page.rows,figureId:state.figure?.id,known,launch,usb,choices,feedback,writing,demo:state.demos.offer(),
         watch:ctx.onNotification && !usb ? watch : undefined});
+      // The host rejects a submit on a scroll-collapsed form. Reopen that
+      // form only on a matching tablet action, then recheck the whole offer.
+      if (frame.tap && choices && state.choices.folded && frame.tap.token===choices.token && current===state &&
+          !state.browsing && state.page===page && state.watch===watch && state.review===review &&
+          (!frame.tap.version || frame.tap.version===frame.version)) {
+        const active=sessionView(state);
+        if(active && project(active.view.input)?.identity===page.identity &&
+            state.choices.expandForTap(doc,page,frame.tap)) await new Promise(resolve=>setTimeout(resolve,0));
+      }
       if (current !== state || state.browsing || state.page !== page || state.watch!==watch || state.review!==review) {
         const stale=frame.tap?.attempt ? frame.tap : frame.write;
         if(stale?.attempt && !state.attempts.has(stale.attempt)) {
@@ -712,6 +768,7 @@ export function activate(ctx) {
         return;
       }
       // Push updates arrive independently. Renew the lease and reconcile dropped events.
+      state.demos.receive(frame);
       if(frame.streaming) wait=1200;
       if(state.version===before || frame.version===state.version) display(state,frame);
       if (choices) wait=180;
@@ -719,14 +776,14 @@ export function activate(ctx) {
         review.ack=frame.feedbackRevision;
         wait=review.ticket ? 220 : review.phase==="done" ? 780 : 300;
         if (review.ticket && frame.advance===review.ticket) {
-          const live=controls.get(state.target)?.top.readContext();
+          const live=sessionView(state);
           const snapshot=live?.surface==="session" && live.sessionId===state.sessionId && live.view;
           const next=snapshot && project(snapshot.input);
           if (next?.identity===review.next && !state.changing) {
             state.review=undefined;
             setPage(state,next);
           } else if(snapshot && review.action && !state.changing) {
-            const fresh=nextControl(control.button.ownerDocument,snapshot,review);
+            const fresh=nextControl(doc,snapshot,review);
             if(fresh && fresh.identity===review.next && fresh.button===review.action.button) {
               review.advancing={target:fresh.practice ? null : fresh.identity,deadline:Date.now()+90000};
               review.ticket=review.next=undefined;
@@ -738,11 +795,12 @@ export function activate(ctx) {
         }
       }
       if (frame.askBusy) wait=100;
+      if (frame.needDemo) wait=Math.min(wait,50);
       // No awaited database/export work between receiving a tablet action and applying it.
       if(frame.bookPending)wait=Math.min(wait,80);
       if (frame.write) submitIntent(state,page,writing,frame.write,()=>{
-        if (!writing || controls.get(state.target)!==control || state.changing) return;
-        const latest=top.readContext();
+        if (!writing || state.changing) return;
+        const latest=sessionView(state);
         const input=latest?.surface==="session" && latest.sessionId===state.sessionId && latest.view.input;
         const fresh=input && project(input);
         state.nextView=0;
@@ -751,13 +809,13 @@ export function activate(ctx) {
       });
       if (frame.tap) submitIntent(state,page,choices,frame.tap,()=>{
         if (!choices || frame.tap.token!==choices.token || (frame.tap.version && frame.tap.version!==state.version)) return;
-        const live=controls.get(state.target)?.top.readContext();
+        const live=sessionView(state);
         const input=live?.surface==="session" && live.sessionId===state.sessionId && live.view.input;
         const fresh=input && project(input);
         state.nextView=0;
         wait=30;
-        if (fresh?.identity===page.identity && !state.changing && controls.get(state.target)===control)
-          return state.choices.apply(control.button.ownerDocument,fresh,input,frame.tap);
+        if (fresh?.identity===page.identity && !state.changing)
+          return state.choices.apply(doc,fresh,input,frame.tap);
       });
     } catch (error) {
       if (current !== state) return;
@@ -776,9 +834,9 @@ export function activate(ctx) {
     if (!state.loaded || state.changing || !state.version) throw new Error("请等待本题同步完成");
     const binding = state.binding, before = state.version;
     const frame = await ctx.call("exchange",{op:"read",owner:state.owner,identity:id,known:"",usb:state.usb,figureId:state.figure?.id});
-    const view = controls.get(state.target)?.top.readContext();
+    const view = sessionView(state);
     if (state !== current || state.binding !== binding || state.page?.identity !== id ||
-        (view && (view.surface !== "session" || project(view.view.input)?.identity !== id)))
+        (!state.review && (view?.surface !== "session" || project(view.view.input)?.identity !== id)))
       throw new Error("平板联动或题目已切换，请重新检查");
     if (state.version !== before && state.version !== frame.version)
       throw new Error("笔迹已更新，请抬笔后重试");
@@ -795,11 +853,12 @@ export function activate(ctx) {
       if (same) return;
     }
     const state = current = {owner:crypto.randomUUID(), watch:crypto.randomUUID(), target:top.surfaceTarget, sessionId:view.sessionId, usb:false,
-      binding:0,attempts:new Set(),writing:new WritingBridge(),choices:new ChoiceBridge(),controller:new AbortController(), version:"", sent:"", launch:true, nextView:0, page:project(view.view.input)};
+      session:new PanelSession(view,identity),binding:0,attempts:new Set(),writing:new WritingBridge(),choices:new ChoiceBridge(),controller:new AbortController(), version:"", sent:"", launch:true, nextView:0, page:project(view.view.input)};
     try {
       state.panel = ctx.ui.openSidePanel(state.target, {
         title:"平板手写", onClose:() => close(state),
         content(root, signal) {
+          state.session.attach(root);
           const ui = state.ui = createPreview(root,() => close(state),()=>{
             state.launch=true;
             changeBinding(state);
@@ -851,6 +910,7 @@ export function activate(ctx) {
               }
               return result;
             },(slot,text)=>ctx.ui.mountMarkdown(slot,{text},{signal}));
+          state.demos=new DemoShelf(root);
           void ctx.call("exchange",{op:"status"}).then(info=>{state.paired=info?.paired;ui.connection(info||{});}).catch(()=>{});
           return () => {
             ui.dispose();
@@ -864,7 +924,7 @@ export function activate(ctx) {
   }
 
   const removeItem = ctx.registerTopBarItem({
-    // The host guarantees 36px even after the companion panel narrows the page.
+    // A launcher only. The host can move it to More or unmount it at any time.
     id:"tablet", label:"平板手写", width:36, sessions:["teaching","practice"],
     mount(root, top) {
       const button = root.ownerDocument.createElement("button");
@@ -888,6 +948,7 @@ export function activate(ctx) {
   const removeInterceptor = ctx.registerSubmissionInterceptor({
     id:"tablet-thinking",
     hasPendingInput(target) {
+      if (current && current.target===target.surfaceTarget) current.session.remember(target);
       return !!current?.preview && current.sent !== current.version &&
         current.target === target.surfaceTarget && current.page?.identity === identity(target) &&
         (target.type === "thinking" || (target.type==="answer" && target.question.mode==="text" &&
@@ -922,8 +983,10 @@ export function activate(ctx) {
         owner:state.owner,usb:state.usb};
       const submitted=state.page;
       const review=startReview(submitted,context,input);
+      const prepared=state.prepared={signal:context.signal,until:Date.now()+12000};
       context.onAccepted(() => {
         record(state,attempt,"accepted");
+        if(state.prepared===prepared) state.prepared=undefined;
         if (current!==state || state.owner!==attempt.owner || state.page?.identity!==id) return;
         state.review=review;
         state.nextView=0;

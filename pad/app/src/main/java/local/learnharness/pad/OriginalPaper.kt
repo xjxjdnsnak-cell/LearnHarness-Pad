@@ -44,7 +44,8 @@ internal fun OriginalPaper(page:OriginalPage,locked:Boolean) {
     var center by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal=22.dp),verticalAlignment=Alignment.CenterVertically) {
-            Text(page.printed.title+"草稿",Modifier.weight(1f),fontSize=16.sp)
+            val title=if(page.printed.number.isBlank()) "上题" else page.printed.title
+            Text(title+"草稿",Modifier.weight(1f),fontSize=16.sp)
             ZoomControls(view.scale,{view=page.draft.camera ?: Camera()}) {
                 view=view.gesture(center.x,center.y,center.x,center.y,it)
             }

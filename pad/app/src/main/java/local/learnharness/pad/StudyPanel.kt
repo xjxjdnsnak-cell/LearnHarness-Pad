@@ -49,7 +49,10 @@ private fun connectionHelp(link:PadLink)=when {
 internal fun StartGuide(b:InkBoard) {
     val d=b.desk
     val link=b.link
-    if(link.prompt.isNotEmpty()) { LaunchedEffect(Unit) { d.welcome=false; d.help=false }; return }
+    if(link.prompt.isNotEmpty() || (link.standby && (link.lesson.demo!=null || link.lesson.check!=null))) {
+        LaunchedEffect(Unit) { d.welcome=false; d.help=false }
+        return
+    }
     val relay=link.wireless
     if(d.help) {
         AlertDialog(onDismissRequest={d.help=false},title={Text("连接电脑学习")},text={

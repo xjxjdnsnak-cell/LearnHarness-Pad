@@ -10,6 +10,9 @@ const { PictureAsk } = require("./ask.cjs");
 const { Notes } = require("./notes.cjs");
 const { IdleNotes } = require("./idle-notes.cjs");
 const { Receipts } = require("./receipts.cjs");
+const { projectView } = require("../../../src/core/view.ts");
+const { reviewBody } = require("./feedback.js");
+const { demoPacket, deferDemoForFigure } = require("./demo-packet.cjs");
 const path = require("node:path");
 const net = require("node:net");
 
@@ -82,7 +85,7 @@ function request(input) {
   return { owner, op, launch: op === "sync" && input.launch === true,
     key: pageKey(identity), known, figureId:input.figureId || "",
     ...(op === "sync" && uuid.test(input.watch) ? {watch:input.watch} : {}),
-    ...(op === "sync" ? { prompt,choices,feedback,writing,...(withRows ? {rows} : {}) } : {}) };
+    ...(op === "sync" ? { prompt,choices,feedback,writing,demo:demoPacket(input.demo),...(withRows ? {rows} : {}) } : {}) };
 }
 
 function exchange(link, message) {
@@ -188,7 +191,7 @@ function activate(ctx) {
     }
     if (["sync","notes","standby","access"].includes(message.op)) {
       message.station=device.id;
-      message.hostVersion="0.21";
+      message.hostVersion="0.22";
     }
     if(message.op==="end" || message.op==="standby")idle.cancel();
     if (message.op==="end" && ask.owner===message.owner) ask.clear();
@@ -227,6 +230,7 @@ function activate(ctx) {
         if (disposed) throw new Error(offline);
         if(message.probe && link.pkg!=="local.learnharness.pad")message.op="access";
         if (link.figureId===message.figureId) delete message.figure;
+        deferDemoForFigure(message);
         reply = await exchange(link,message);
         if (message.op==="notes") link.figureId=undefined;
         if (message.op==="sync") link.figureId=reply.error ? undefined : reply.figureId;
@@ -265,6 +269,20 @@ function activate(ctx) {
     return reply;
   }
   const unregister = ctx.handle("exchange", async input => {
+    if (input?.op==="panelReview") {
+      // A closed overflow menu has no live view reader. Project only the
+      // accepted occurrence's public reply. Never return a saved chat.
+      const [session,type,messageId,contentIndex,toolCallId,toolName]=JSON.parse(input.identity);
+      if (!["answer","thinking","plugin-question-answer","plugin-problem-submission"].includes(type) ||
+          typeof session!=="string" || !messageId || !Number.isInteger(contentIndex) || !toolCallId || !toolName) return {};
+      const chat=ctx.learning?.getSession(session);
+      if (!chat || chat.id!==session) return {};
+      const practice=type==="thinking" || type==="plugin-problem-submission";
+      const review={occurrence:{messageId,contentIndex,toolCallId,toolName},practice,
+        problemId:input.problemId,before:new Set(input.before)};
+      const text=reviewBody({transcript:projectView(chat.messages)},review);
+      return text ? {text} : {};
+    }
     // A host acceptance is authoritative even if the viewer has just closed.
     // Journal it before any network wait. The next sync carries the same result.
     let result;
@@ -354,7 +372,8 @@ function activate(ctx) {
         return status();
       }
       if(input?.op==="standby" && uuid.test(input.owner)) {
-        return transfer({op:"standby",owner:input.owner},input.usb===true);
+        return transfer({op:"standby",owner:input.owner,demo:demoPacket(input.demo),
+          openCheck:uuid.test(input.openCheck)?input.openCheck:undefined},input.usb===true);
       }
       if (["notes","note","library","saveNote","searchNotes"].includes(input?.op)) {
         await idle.cancel();
