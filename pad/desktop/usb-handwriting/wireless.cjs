@@ -3,6 +3,7 @@ const WebSocket = require("ws");
 const {Agent}=require("node:https");
 
 const {Direct}=require("./direct.cjs");
+const {deferDemoForFigure}=require("./demo-packet.cjs");
 function seal(key, value,signal=false) {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
@@ -216,6 +217,7 @@ class Wireless {
       } else this.stream=null;
       if (this.prompt?.key===message.key && this.prompt.text===message.prompt) delete data.prompt;
       if (message.figureId===this.figureId) delete data.figure;
+      deferDemoForFigure(data);
       if(this.preview.version!==message.known || this.preview.key!==message.key) data.known="";
     }
     const reply=await new Promise((resolve,reject)=>{

@@ -9,6 +9,9 @@ import { parseHTML } from "linkedom";
 import { setTimeout as wait } from "node:timers/promises";
 import { activate, project, printedStem, identity, attach, nextControl } from "./usb-handwriting/main.js";
 import { ChoiceBridge } from "./usb-handwriting/choices.js";
+import { PanelSession } from "./usb-handwriting/session.js";
+import { DemoShelf, lessonDemos } from "./usb-handwriting/demos.js";
+import { demoPacket, deferDemoForFigure } from "./usb-handwriting/demo-packet.cjs";
 import { startReview, updateReview, feedbackPacket } from "./usb-handwriting/feedback.js";
 import { projectView } from "../../src/core/view.ts";
 import { activate as backend } from "./usb-handwriting/backend.cjs";
@@ -58,6 +61,65 @@ test("feedback follows the exact answered occurrence and only its visible reply,
   assert.notEqual(feedbackPacket(review).next,done.next);
 });
 
+test("a quiz verdict survives a separate demo row but an unrelated message stops the lecture",()=>{
+  const quiz={type:"tool-quiz",toolCallId:"question",sourceMessageId:"message",
+    sourceContentIndex:2,state:"output-available",output:{kind:"quiz",correct:false,explanation:"secret"}};
+  const review=startReview(project(view),target,answer);
+  const transcript=[{role:"assistant",parts:[quiz,{type:"text",text:"private question metadata"}]}];
+  updateReview(review,{transcript});
+  assert.equal(review.text,"**回答有误**");
+  transcript.push({role:"user",parts:[{type:"data-subagent-artifact",data:{kind:"demo"}}]},
+    {role:"assistant",parts:[{type:"reasoning",text:"private"},{type:"text",text:"换算单位。"}]},
+    {role:"user",parts:[{type:"text",text:"private"}]},
+    {role:"assistant",parts:[{type:"text",text:"unrelated answer"}]});
+  updateReview(review,{transcript});
+  assert.equal(review.text,"**回答有误**\n\n换算单位。");
+  const artifact=transcript[1].parts[0];
+  transcript[1]={role:"user",parts:[{type:"text",text:"learner"},artifact]};
+  updateReview(review,{transcript});
+  assert.equal(review.text,"**回答有误**");
+  // The host projection includes an internal marker string before the artifact.
+  transcript[1].metadata={subagentResult:{kind:"demo"}};
+  updateReview(review,{transcript});
+  assert.equal(review.text,"**回答有误**\n\n换算单位。");
+});
+
+test("only rendered single-document demos are offered, on request, for the current revision",()=>{
+  const {document}=parseHTML(`<html><body><div data-testid="demo-card">
+    <iframe data-testid="demo-iframe" title="水准测量" sandbox="allow-scripts" srcdoc="let n=1"></iframe>
+    <iframe data-testid="demo-iframe" sandbox="allow-scripts allow-same-origin" srcdoc="hidden"></iframe>
+    <iframe data-testid="demo-iframe" sandbox="allow-scripts" src="https://example.org" srcdoc="private"></iframe>
+    <section hidden><iframe data-testid="demo-iframe" sandbox="allow-scripts" srcdoc="hidden"></iframe></section>
+    </div><aside><div class="lh-paper-question"></div></aside></body></html>`);
+  assert.equal(lessonDemos(document).length,1);
+  const shelf=new DemoShelf(document.querySelector("aside"));
+  shelf.refresh();
+  const first=shelf.offer();
+  assert.deepEqual(first,{id:first.id,title:"水准测量"});
+  shelf.receive({needDemo:"stale"});
+  assert.equal(shelf.offer().html,undefined);
+  shelf.receive({needDemo:first.id});
+  assert.equal(shelf.offer().html,"let n=1");
+  shelf.receive({demoAck:first.id});
+  assert.equal(shelf.offer().html,undefined);
+  const el=document.querySelector("iframe");
+  el.setAttribute("srcdoc","let n=2");
+  shelf.refresh();
+  assert.notEqual(shelf.offer().id,first.id);
+  shelf.receive({needDemo:first.id});
+  assert.equal(shelf.offer().html,undefined);
+  el.remove();
+  assert.equal(shelf.offer(),undefined);
+  assert.deepEqual(demoPacket({...first,html:"x".repeat(320001),extra:"private"}),{...first,large:true});
+  assert.deepEqual(demoPacket({...first,html:"ok",url:"file://private"}),{...first,html:"ok"});
+  assert.equal(demoPacket({...first,id:"bad"}),undefined);
+  const requested={...first,html:"slide"};
+  const packet={figure:"large",demo:requested};
+  deferDemoForFigure(packet);
+  assert.deepEqual(packet,{figure:"large",demo:first});
+  assert.equal(requested.html,"slide");
+});
+
 test("practice feedback starts after the new learner marker, never a previous attempt or later chat",()=>{
   const review=startReview({identity:"p"},{problem:{occurrence},messages:[{id:"old"}]});
   const attempt=id=>({role:"user",id,parts:[{type:"data-practice-thinking",data:{problemCallId:"question"}}]});
@@ -100,6 +162,72 @@ test("tablet uses displayed order, delegates to the native dock and consumes eac
     submit.tap(-1);submit.tap(-1);
     assert.deepEqual(submit.clicks,["submit"]);
   }
+});
+
+test("a panel keeps native choices alive across toolbar overflow and rejects stale docks",()=>{
+  for(const multi of [false,true]) {
+    const {document,bridge,input,offer,clicks}=quiz(multi);
+    const root=document.querySelector("main");
+    const panel=document.createElement("aside");
+    root.append(panel);
+    const session=new PanelSession({sessionId:input.sessionId,view:{input}},identity);
+    session.attach(panel);
+    const read=()=>session.read()?.view.input;
+    assert.deepEqual(read().draft.values,["three"]);
+    assert.equal(bridge.apply(document,project(read()),read(),{token:offer.token,index:2}),"select");
+    const rows=root.querySelectorAll("[data-kbdrow]");
+    rows[1].setAttribute("aria-checked",multi?"true":"false");
+    rows[2].setAttribute("aria-checked","true");
+    const draft=read();
+    assert.deepEqual(draft.draft.values,multi?["three","four"]:["four"]);
+    const ticket=bridge.offer(document,project(draft));
+    assert.equal(bridge.apply(document,project(draft),draft,{token:ticket.token,index:-1}),"submit");
+    assert.deepEqual(clicks,["2","submit"]);
+    const late=bridge.offer(document,project(read()));
+    session.remember({...input,question:{...input.question,occurrence:{...occurrence,messageId:"next"}}});
+    const next=read();
+    assert.notEqual(identity(next),identity(input));
+    assert.equal(bridge.apply(document,project(next),next,{token:late.token,index:1}),undefined);
+    root.className="invisible";
+    assert.equal(project(read()),undefined);
+    assert.equal(bridge.offer(document,project(next)),undefined);
+    root.className="";
+    session.remember({...input,sessionId:"other-session"});
+    assert.equal(identity(read()),identity(next));
+    panel.remove();
+    assert.equal(session.read(),undefined);
+  }
+});
+
+test("a scroll fold can reopen on a fresh tablet tap, a concealed teaching check cannot",()=>{
+  const {document,bridge,input,offer,clicks}=quiz();
+  const root=document.querySelector("main");
+  const wrapper=document.createElement("section");
+  const panel=document.createElement("aside");
+  const form=document.createElement("div"),bar=document.createElement("button");
+  root.replaceWith(wrapper);
+  wrapper.append(panel,bar,form);
+  form.append(root);
+  form.className="invisible";
+  bar.dataset.testid="question-dock-bar";
+  bar.getClientRects=()=>[{}];
+  bar.onclick=()=>{form.className="";clicks.push("reveal")};
+  const session=new PanelSession({sessionId:input.sessionId,view:{input}},identity);
+  session.attach(panel);
+  const read=()=>session.read().view.input;
+  const page=project(read());
+  const tap={token:offer.token,index:-1};
+  assert.equal(bridge.offer(document,page),offer);
+  assert.ok(bridge.folded);
+  assert.equal(bridge.expandForTap(document,page,{token:"stale"}),undefined);
+  assert.deepEqual(clicks,[]);
+  assert.equal(bridge.expandForTap(document,page,tap),true);
+  assert.equal(bridge.apply(document,page,read(),tap),"submit");
+  form.className="invisible";
+  bar.dataset.testid="teach-check-reveal";
+  assert.equal(project(read()),undefined);
+  assert.equal(bridge.offer(document,page),undefined);
+  assert.deepEqual(clicks,["reveal","submit"]);
 });
 
 test("ignore late taps after a switch, draft conflict, disconnect, modal or disabled submit",()=>{
@@ -499,6 +627,30 @@ test("hold the submitted paper until a tablet tap names the current next questio
     await until(()=>polls.at(-1).identity===identity(c));
     assert.equal(polls.at(-1).feedback,undefined);
   } finally { f.stop(); }
+});
+
+test("a faster next dock cannot skip review while the host is still acknowledging delivery",async()=>{
+  const calls=[];
+  const f=mount(async (_,m)=>{
+    if(m.op==="sync"||m.op==="standby") calls.push(m);
+    return {count:0,version:"a"};
+  });
+  const next={...view,question:{...view.question,occurrence:{...occurrence,messageId:"next"}}};
+  try {
+    await wait(50);
+    await f.submit();
+    f.change({type:"text",sessionId:target.sessionId},[]);
+    await wait(1100);
+    f.change(next,[]);
+    await wait(1140);
+    assert.ok(calls.length>=3);
+    assert.ok(calls.every(m=>m.identity===identity(view)));
+    f.accept();
+    for(let n=0;n<50&&!calls.at(-1)?.feedback?.next;n++)await wait(40);
+    assert.ok(calls.at(-1).feedback.next);
+    assert.equal(calls.at(-1).identity,identity(view));
+    assert.equal(calls.at(-1).choices,undefined);
+  } finally {f.stop()}
 });
 
 test("original is a fresh PNG, becomes stale on ink, and is cleared on disconnect", async () => {

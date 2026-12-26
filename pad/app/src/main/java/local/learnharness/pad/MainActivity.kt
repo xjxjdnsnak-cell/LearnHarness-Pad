@@ -118,6 +118,7 @@ private fun StudyWorkspace(board:InkBoard) {
             if(previous) ReviewControls(board) { pane=QuestionPane.PROMPT }
             else if(showTools && !board.options.bottom) Toolbar(board)
             if(!previous && showTools && !board.options.bottom)HorizontalDivider(color=rule)
+            if (!study && link.standby && board.desk.side==null && board.currentNote==null) WaitingLesson(board)
             Row(Modifier.fillMaxWidth().weight(1f)) {
                 if(split) {
                     Column(Modifier.width((cfg.screenWidthDp*.328f).coerceIn(335f,470f).dp)
@@ -172,6 +173,7 @@ private fun StudyWorkspace(board:InkBoard) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.16f)).clickable { board.desk.side=null })
             Surface(Modifier.align(Alignment.CenterEnd)) { StudyPanel(board) }
         }
+        LessonViewer(board.link.lesson,board.link.prompt.isNotEmpty())
     }
 }
 
@@ -764,6 +766,7 @@ private fun DraftHeader(b:InkBoard, reading:Boolean, showPens:Boolean,toggleTool
                 DropdownMenuItem(text={Text("作废 · "+b.roles.discarded+"　套索改标")},enabled=false,onClick={})
             }
         }
+        if(b.capture==null) DemoButton(b.link.lesson,!b.inkPending)
         if(b.capture!=null) Text("圈选中",fontSize=14.sp,color=navy)
         else if(reading && b.link.quotes.items.isNotEmpty()) {
             TextButton(onClick=b::beginCapture,enabled=!b.link.quotes.chat.busy) {
