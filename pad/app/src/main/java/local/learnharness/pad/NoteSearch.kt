@@ -29,6 +29,27 @@ internal fun noteLabel(text:String):String {
             .replace(smallPower) { if(it.groupValues[1]=="2")"²" else "³" }
     }
 }
+// Ignore the progress indicator that the desktop puts above a quiz. Keep the
+// source, user-edited titles and the text after the heading completely separate.
+private val quizNumber=Regex("""^(?:第\s*[0-9零〇一二三四五六七八九十百]+\s*题|(?:题目|问题|例题)\s*\d+)(?:\s*[（(]\s*共\s*\d+\s*题\s*[）)])?\s*[、:：.]?\s*""")
+private val optionStart=Regex("""^[A-H](?:[.、．:：)）]|\s+\|)""")
+private val intro=Regex("""^(?:已知|设|若|给定|求|计算|题目|题干|单选题|多选题)\s*[:：]?$""")
+internal fun questionTitle(prompt:String):String {
+    val lines=noteLabel(prompt).lineSequence().map { it.trim().trimStart('#').trim() }
+        .filter(String::isNotBlank)
+    val title=StringBuilder()
+    for(raw in lines) {
+        val text=quizNumber.replaceFirst(raw,"").trim()
+        if(text.isEmpty())continue
+        if(optionStart.containsMatchIn(text))break
+        if(title.isNotEmpty())title.append(' ')
+        title.append(text)
+        if(!intro.matches(text) && !text.endsWith('：') && !text.endsWith(':'))break
+    }
+    return title.toString().ifBlank { lines.firstOrNull().orEmpty() }
+        .replace(spaces," ").take(50).trimEnd().dropLastWhile { it.isHighSurrogate() }
+}
+
 internal fun noteHit(note:Note,project:Project,source:NoteText?,terms:List<String>):NoteHit? {
     val fields=listOf("标题" to note.title,"标签" to note.tags,"项目" to project.name,
         "正文" to note.body,"题干" to source?.prompt.orEmpty(),"讲解" to source?.feedback.orEmpty())

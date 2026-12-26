@@ -61,8 +61,6 @@ class MainActivity : ComponentActivity() {
                 val overlay=cfg.screenWidthDp<740 || cfg.screenHeightDp>cfg.screenWidthDp
                 Box(Modifier.fillMaxSize().background(Color.White).safeDrawingPadding().imePadding()) {
                 Column(Modifier.fillMaxSize()) {
-                if(!board.options.bottom) Toolbar(board)
-                Row(Modifier.fillMaxWidth().weight(1f)) {
                 val link=board.link
                 val reply=link.quotes.snapshot ?: link.feedback.current
                 var pane by remember(board.pageId,link.prompt,reply?.id) {
@@ -73,26 +71,42 @@ class MainActivity : ComponentActivity() {
                 val side=study && cfg.screenWidthDp>=740 && (board.desk.side==null || overlay)
                 val split=side && pane!=QuestionPane.CLOSED
                 val choicesInRail=split && link.answers.choices!=null && !previous
+                if(previous) ReviewControls(board) { pane=QuestionPane.PROMPT }
+                else if(!board.options.bottom) Toolbar(board)
+                Row(Modifier.fillMaxWidth().weight(1f)) {
                 if(split) {
                     Column(Modifier.width((cfg.screenWidthDp*.31f).coerceIn(320f,440f).dp)
                         .fillMaxHeight().background(Color(0xfff6f8fc))) {
                         Box(Modifier.weight(1f)) { QuestionStrip(board,pane,true) { pane=it } }
-                        if(choicesInRail) AnswerDock(board,false,true) { pane=QuestionPane.PROMPT }
+                        if(choicesInRail) AnswerDock(board,compact=true)
                     }
                     VerticalDivider(color=rule)
                 }
                 Column(Modifier.weight(1f).fillMaxHeight()) {
-                    if (board.math.opened && !board.options.bottom && board.capture == null) MathStrip(board)
+                    if (!previous && board.math.opened && !board.options.bottom && board.capture == null) MathStrip(board)
                     if(study && !side && (board.desk.side==null || overlay)) QuestionStrip(board,pane,false) { pane=it }
                     board.currentNote?.let { NoteHeader(board,it) }
                     HorizontalDivider(color = rule)
-                    AndroidView(factory = { board }, modifier = Modifier.fillMaxWidth().weight(1f)
-                        .onGloballyPositioned { board.alignPaper(it.positionInWindow().y.roundToInt()) })
-                    if(study && !choicesInRail) AnswerDock(board,previous) { pane=QuestionPane.PROMPT }
-                    HorizontalDivider(color = rule)
-                    if (board.math.opened && board.options.bottom && board.capture == null) MathStrip(board)
-                    if (board.selection.items.isNotEmpty()) SelectedTools(board)
-                    Footer(board,side && !split) { pane=if(reply==null) QuestionPane.PROMPT else QuestionPane.FEEDBACK }
+                    Box(Modifier.fillMaxWidth().weight(1f)) {
+                        AndroidView(factory={board},update={ it.showOriginal(previous) },
+                            modifier=Modifier.fillMaxSize().onGloballyPositioned {
+                                if(!previous)board.alignPaper(it.positionInWindow().y.roundToInt())
+                            })
+                        if(previous) {
+                            val original=board.previous
+                            if(original!=null)OriginalPaper(original,board.gesturesLocked)
+                            if(original==null || original.draft.ink.isEmpty() && original.figure==null)
+                                Text(if(original==null)"上题原稿暂不可用" else "上题没有手写笔迹",
+                                    Modifier.align(Alignment.Center),color=muted,fontSize=14.sp)
+                        }
+                    }
+                    if(!previous) {
+                        if(study && !choicesInRail)AnswerDock(board)
+                        HorizontalDivider(color=rule)
+                        if(board.math.opened && board.options.bottom && board.capture==null)MathStrip(board)
+                        if(board.selection.items.isNotEmpty())SelectedTools(board)
+                        Footer(board,side && !split) { pane=if(reply==null) QuestionPane.PROMPT else QuestionPane.FEEDBACK }
+                    }
                     Panels(board)
                     NoteDialogs(board)
                     board.correction?.let { CorrectionSheet(board,it) { pane=QuestionPane.PROMPT } }
@@ -100,7 +114,7 @@ class MainActivity : ComponentActivity() {
                 }
                 if(!overlay) StudyPanel(board)
                 }
-                if(board.options.bottom) Toolbar(board)
+                if(!previous && board.options.bottom) Toolbar(board)
                 }
                 if(overlay && board.desk.side!=null) {
                     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.16f)).clickable { board.desk.side=null })
@@ -127,6 +141,27 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
+private fun ReviewControls(board:InkBoard,back:()->Unit) {
+    val snapshot=board.previous
+    val count=snapshot?.draft?.ink?.size ?: 0
+    val busy=board.preparingCopy
+    androidx.activity.compose.BackHandler(enabled=board.correction==null && board.draft==null &&
+        board.desk.side==null && !busy,onBack=back)
+    Row(Modifier.fillMaxWidth().background(paleBlue).padding(horizontal=12.dp,vertical=4.dp),
+        verticalAlignment=Alignment.CenterVertically) {
+        Text(if(count==0)"上题原稿 · 只读" else "上题原稿 · 只读 · $count 笔",
+            Modifier.weight(1f),color=navy,fontSize=15.sp,fontWeight=FontWeight.Medium,maxLines=2)
+        TextButton(onClick=board::correctPrevious,enabled=snapshot!=null && !busy && !board.link.checking &&
+            !board.link.handIns.waiting && board.canRequestSubmit && board.saveLabel=="已存本机") {
+            Text(if(busy)"正在保存…" else "订正上题")
+        }
+        Button(onClick=back,enabled=!busy,shape=curve,contentPadding=PaddingValues(horizontal=14.dp)) {
+            Text("返回本题")
+        }
+    }
+}
+
+@Composable
 private fun QuestionStrip(board: InkBoard, pane: QuestionPane, rail:Boolean, select: (QuestionPane) -> Unit) {
     val link = board.link
     val feedback = link.feedback
@@ -146,9 +181,10 @@ private fun QuestionStrip(board: InkBoard, pane: QuestionPane, rail:Boolean, sel
                 TextButton(onClick={select(if(expanded && !rail) QuestionPane.CLOSED else QuestionPane.PROMPT)}) {
                     Text("题干",color=if(expanded)navy else muted,fontWeight=if(expanded) FontWeight.Bold else FontWeight.Normal)
                 }
-                if(shown!=null) TextButton(onClick={
+                if(shown!=null) TextButton(enabled=reply!=null || reading ||
+                    board.canRequestSubmit && !board.inkPending && !link.handIns.waiting,onClick={
                     focus.clearFocus(force=true)
-                    if(reply==null && board.desk.side==Side.PREVIEW) board.desk.side=null
+                    if(reply==null) board.desk.side=null
                     select(if(reading) QuestionPane.PROMPT else QuestionPane.FEEDBACK)
                 }) { Text(if(reply==null) "上题反馈" else "AI 反馈",color=if(reading)navy else muted,
                     fontWeight=if(reading)FontWeight.Bold else FontWeight.Normal) }
@@ -161,24 +197,25 @@ private fun QuestionStrip(board: InkBoard, pane: QuestionPane, rail:Boolean, sel
             Box {
                 Tool("本题操作",Glyph.MORE){menu=true}
                 DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
-                    if(link.hasFigure) DropdownMenuItem(text={Text("定位题图")},onClick={menu=false;link.locateFigure()})
+                    if(!prior && link.hasFigure) DropdownMenuItem(text={Text("定位题图")},onClick={menu=false;link.locateFigure()})
                     if(board.capture==null) {
                         DropdownMenuItem(text={Text(if(prior)"保存上一题与讲解" else "存为笔记")},
                             enabled=if(prior)board.previous!=null else board.saveLabel=="已存本机",
                             onClick={menu=false;if(prior)board.copyPrevious() else board.copyPaper()})
                         DropdownMenuItem(text={Text("查笔记")},onClick={menu=false;board.desk.open(Side.NOTES)})
-                        DropdownMenuItem(text={Text("本题追问")},onClick={menu=false;board.desk.open(Side.HISTORY)})
+                        if(!prior) DropdownMenuItem(text={Text("本题追问")},onClick={menu=false;board.desk.open(Side.HISTORY)})
                         if(!prior) DropdownMenuItem(text={Text("预览稿")},onClick={menu=false;board.desk.open(Side.PREVIEW)})
                     }
                     DropdownMenuItem(text={Text("退出联动")},onClick={menu=false;waiting=!link.leave()})
                 }
             }
             Tool(if(pane==QuestionPane.CLOSED)"展开题目" else "收起阅读",Glyph.PANE) {
-                select(if(pane==QuestionPane.CLOSED) QuestionPane.PROMPT else QuestionPane.CLOSED)
+                select(if(prior || pane==QuestionPane.CLOSED) QuestionPane.PROMPT else QuestionPane.CLOSED)
             }
         }
         val notice=when{
             waiting -> "请抬笔并等保存完成后再退出"
+            prior -> if(link.connected)"上题讲解 · 订正另存为笔记" else "连接中断 · 仍可在本机订正上题"
             !link.connected && link.answers.accepted -> link.submissionLabel+
                 if(reply?.phase=="done") " · 电脑离线" else " · 重连后继续接收讲解"
             !link.connected && (link.handIns.waiting || link.checking) -> link.submissionLabel
@@ -186,7 +223,6 @@ private fun QuestionStrip(board: InkBoard, pane: QuestionPane, rail:Boolean, sel
                 "本次未提交 · 可继续写，重连后请重新提交"
             !link.connected -> "连接中断 · 继续写，重连后同步"
             feedback.request!=null -> "正在切题 · 请抬笔"
-            prior -> "上题讲解 · 订正时单独保存，不改原答卷"
             link.answers.accepted && reply==null -> link.submissionLabel+" · 正在等待讲解"
             link.submissionLabel.isNotBlank() && reply==null -> link.submissionLabel
             reading && reply!=null -> listOf(link.submissionLabel,reply.label).filter(String::isNotBlank).joinToString(" · ")
@@ -196,25 +232,22 @@ private fun QuestionStrip(board: InkBoard, pane: QuestionPane, rail:Boolean, sel
         HorizontalDivider(color=rule)
         val limit=if(rail) 2400 else if(typing) 76 else 156
         if(pane!=QuestionPane.CLOSED) Box((if(rail)Modifier.weight(1f) else Modifier).fillMaxWidth().padding(vertical=8.dp)){
-            if(expanded) key(link.prompt){QuestionMarkdown(link.prompt,limit,quotes,reply)}
-            else if(shown!=null) key(shown.id){
+            // Preserve the live prompt DOM (including horizontal KaTeX scroll)
+            // only for this question, even while reading a different explanation.
+            key(board.pageId,link.prompt) {
+                QuestionMarkdown(link.prompt,limit,quotes,reply,visible=expanded)
+            }
+            if(!expanded && shown!=null) key(shown.id){
                 if(shown.text.isNotBlank()) QuestionMarkdown(shown.text,limit,reply?.let{quotes},reply,"feedback")
                 else Text(when(shown.phase){"done"->"这次没有文字讲解。";"error"->"请在电脑检查回复。";else->"等待讲解…"},color=muted)
             }
         }
-        if(board.capture==null && !typing && reading && (prior || reply?.phase=="done" || reply?.phase=="error")) {
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                val copy=if(prior)board.previousCopy() else null
-                TextButton(enabled=board.canRequestSubmit && board.saveLabel=="已存本机" && (!prior || board.previous!=null),
-                    onClick={
-                        if(prior)board.previousCopy()?.let(board::correct) ?: board.copyPrevious(true)
-                        else board.copyPaper()
-                    }) {
-                    Text(when { copy!=null -> "订正上题副本"; prior -> "保存并订正上题"; else -> "保存本题" })
-                }
+        if(board.capture==null && !typing && reading && (reply?.phase=="done" || reply?.phase=="error")) {
+            TextButton(enabled=board.canRequestSubmit && board.saveLabel=="已存本机",onClick=board::copyPaper) {
+                Text("保存本题")
             }
         }
-        if(board.capture==null && !typing) QuoteBar(link,expanded||reading && reply!=null,board::beginCapture)
+        if(!prior && board.capture==null && !typing) QuoteBar(link,expanded||reading && reply!=null,board::beginCapture)
     }
 }
 

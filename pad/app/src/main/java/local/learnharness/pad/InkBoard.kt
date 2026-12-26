@@ -53,17 +53,47 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
         if(notebook.items.none { it.uid==uid && !it.trash })return
         correction=InkBoard(context,owner=this,noteKey=uid)
     }
-    private var recentCopy by mutableStateOf<Pair<String,String>?>(null)
+    // Ordinary "保存本题" notes and correction notebooks have different identities.
+    // Reopening a correction must never select the original answer or a normal note.
+    internal var previous by mutableStateOf<OriginalPage?>(null)
+    internal var preparingCopy by mutableStateOf(false)
+        private set
     internal fun rememberCopy(origin:String,uid:String) {
-        desk.prefs.edit().putString("reviewCopy.$origin",uid).apply()
-        recentCopy=origin to uid
+        desk.prefs.edit().putString("correctionCopy.$origin",uid).apply()
     }
-    internal fun previousCopy():String? {
-        val key=previous?.origin?.takeIf { it.isNotBlank() } ?: return null
-        val uid=recentCopy?.takeIf { it.first==key }?.second ?: desk.prefs.getString("reviewCopy.$key",null)
-        return uid?.takeIf { notebook.items.any { note->note.uid==it && !note.trash } }
+    internal fun correctPrevious() {
+        val snapshot=previous ?: return
+        if(preparingCopy || !canSubmit() || link.checking || link.handIns.waiting)return
+        val original=snapshot.draft
+        val uid=desk.prefs.getString("correctionCopy."+original.origin,null)
+        if(uid!=null && notebook.items.any { it.uid==uid && !it.trash })return correct(uid)
+        val turns=desk.prefs.getBoolean("turns",true)
+        val copy=original.forCorrection(turns,desk.prefs.getBoolean("discarded",false))
+        // Use the editor instead of silently truncating a long conversation.
+        if(copy.note.body.length>BODY_LIMIT) { copyPrevious(true);return }
+        preparingCopy=true
+        notebook.create(copy.note,requireNotNull(copy.source),copy.ink) { ok ->
+            preparingCopy=false
+            if(!ok) {
+                android.widget.Toast.makeText(context,"订正副本未能保存，请重试。原稿已保留",android.widget.Toast.LENGTH_SHORT).show()
+                return@create
+            }
+            val key=copy.note.uid
+            copy.camera?.let { rememberView(key,it) }
+            if(turns && copy.refs.isNotBlank() && copy.ink.isNotEmpty())
+                desk.prefs.edit().putString("refs.$key",copy.refs).apply()
+            rememberCopy(original.origin,key)
+            if(previous===snapshot && reviewing && isAttachedToWindow)correct(key)
+        }
     }
-    internal var previous by mutableStateOf<NoteDraft?>(null)
+    internal var reviewing=false
+        private set
+    internal fun showOriginal(on:Boolean) {
+        if(reviewing==on)return
+        reviewing=on
+        if(on)gestures.cancel()
+        visibility=if(on) INVISIBLE else VISIBLE
+    }
     internal val pageId get()=page
     internal val stamp get()=link.version(revision)
     internal var showRoles by mutableStateOf(false)
@@ -83,7 +113,7 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
     }
     internal fun frozen(feedback:String=link.feedback.current?.text.orEmpty()):NoteDraft {
         val prompt=link.prompt
-        val title=prompt.lineSequence().firstOrNull()?.trim(' ','#','*')?.take(50).orEmpty().ifBlank {
+        val title=questionTitle(prompt).ifBlank {
             "自由草稿 "+java.text.SimpleDateFormat("MM-dd HH:mm:ss",java.util.Locale.CHINA).format(java.util.Date())
         }
         val note=Note(title=title,project=notebook.projects.resolve(link.project).id)
@@ -94,7 +124,7 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
         if (canSubmit() && capture==null) draft=frozen((link.quotes.snapshot ?: link.feedback.current)?.text.orEmpty())
     }
     internal fun copyPrevious(correctAfter:Boolean=false) {
-        previous?.let { draft=it.copy(note=it.note.copy(uid="note-"+java.util.UUID.randomUUID()),correctAfter=correctAfter).let { copy ->
+        previous?.draft?.let { draft=it.copy(note=it.note.copy(uid="note-"+java.util.UUID.randomUUID()),correctAfter=correctAfter).let { copy ->
             copy.copy(source=copy.source?.let { s -> NoteSource(copy.note.uid,s.prompt,s.feedback,s.imageId,s.image) })
         } }
     }
@@ -220,25 +250,7 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
         }
 
         private fun renderPaper(canvas: Canvas, c: Camera, transform: Matrix, main: Boolean) {
-            canvas.drawColor(android.graphics.Color.WHITE)
-            if (paper == Paper.DOTS) {
-                var step=24f*density*c.scale
-                while(step<10*density) step*=2
-                var y=c.dy*density%step
-                while(y<height){
-                    var x=c.dx*density%step
-                    while(x<width){canvas.drawCircle(x,y,.85f*density,grid);x+=step}
-                    y+=step
-                }
-            } else if (paper != Paper.PLAIN) {
-                val gap = (if (paper == Paper.GRID) 20 else 32) * density * c.scale
-                var y = c.dy * density % gap
-                while (y < height) { canvas.drawLine(0f, y, width.toFloat(), y, grid); y += gap }
-                if (paper == Paper.GRID) {
-                    var x = c.dx * density % gap
-                    while (x < width) { canvas.drawLine(x, 0f, x, height.toFloat(), grid); x += gap }
-                }
-            }
+            drawBackground(canvas,c,paper,grid,density,width,height)
             canvas.save()
             canvas.concat(transform)
             figure?.draw(canvas)
@@ -353,7 +365,7 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
     internal fun switchPage(next: String): Boolean {
         if (next == page) return true
         if (draft!=null || (!idle() && status != "读取失败，已保护原稿") || panel != null || !saved) return false
-        if (onQuestion && next.length==64) previous=frozen()
+        if (onQuestion && next.length==64) previous=OriginalPage(frozen(),figure,paper)
         saveCamera()
         capture = null
         math.select(Figure.FREE)
@@ -718,6 +730,7 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        if(reviewing)return true
         if (!ready) return true
         val tool=e.getToolType(e.actionIndex)
         if(tool==MotionEvent.TOOL_TYPE_STYLUS || tool==MotionEvent.TOOL_TYPE_ERASER) {

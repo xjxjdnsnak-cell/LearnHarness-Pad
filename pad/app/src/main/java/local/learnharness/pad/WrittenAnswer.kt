@@ -112,24 +112,13 @@ internal class WrittenAnswer(private val prefs:SharedPreferences) {
 }
 
 @Composable
-internal fun AnswerDock(b:InkBoard, reviewingPrevious:Boolean, compact:Boolean=false, returnToQuestion:()->Unit) {
+internal fun AnswerDock(b:InkBoard, compact:Boolean=false) {
     val link=b.link
     val w=link.written
     val choices=link.answers.choices
     if(link.feedback.current!=null || link.answers.accepted || b.capture!=null) return
     var expanded by remember(b.pageId) { mutableStateOf(false) }
     var preview by remember(b.pageId) { mutableStateOf(false) }
-    if (reviewingPrevious) {
-        Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically) {
-            Text("正在回看上一题 · 画布仍属于本题",Modifier.weight(1f),fontSize=14.sp)
-            Button(onClick={
-                expanded=w.kind.isNotEmpty()
-                preview=false
-                returnToQuestion()
-            }) { Text("返回本题作答") }
-        }
-        return
-    }
     ConfidenceBar(link.confidence, link.connected && link.answers.pending == null &&
         !link.answers.uncertain && !w.pending && !w.uncertain)
     if(w.conflict) {

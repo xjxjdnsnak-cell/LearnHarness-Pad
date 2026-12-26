@@ -53,7 +53,7 @@ internal fun savedPositions(raw:String?):List<Pair<Float,Float>> =
 // carry over annotations, hints in the title or tags, feedback, or answers.
 internal fun practiceCopy(original:Note,src:NoteSource):Pair<Note,NoteSource> {
     require(src.uid==original.uid && src.prompt.isNotBlank())
-    val title=src.prompt.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().trim(' ','#','*').take(50)
+    val title=questionTitle(src.prompt)
     val fresh=Note(title="重做 · "+title,project=original.project)
     return fresh to NoteSource(fresh.uid,src.prompt,"",src.imageId,src.image)
 }
@@ -245,9 +245,9 @@ private fun Editor(b: InkBoard,draft: NoteDraft) {
                         if(copying && includeInk && includeTurns && draft.refs.isNotBlank() && draft.ink.isNotEmpty()) {
                             desk.prefs.edit().putString("refs."+note.uid,draft.refs).apply()
                         }
-                        if(copying && draft.origin.isNotBlank() && includeInk && includeQuestion)
+                        if(draft.correctAfter && draft.origin.isNotBlank() && includeInk && includeQuestion)
                             b.rememberCopy(draft.origin,note.uid)
-                        if(draft.correctAfter && b.previous?.origin==draft.origin && b.link.prompt.isNotBlank())
+                        if(draft.correctAfter && b.previous?.draft?.origin==draft.origin && b.link.prompt.isNotBlank())
                             b.correct(note.uid)
                         else if (!editing && !copying && b.link.prompt.isEmpty()) b.openPaper(note.uid)
                         else b.alert("已保存到「"+folder.name+"」")
