@@ -32,6 +32,15 @@ internal data class Region(val outline: List<Dot>) {
     }
 }
 
+// Keep the number clear of small symbols. The same calculation works in
+// screen pixels for the reader and paper coordinates for handwritten work.
+internal fun Area.badge(view:Area, gap:Float, used:List<Dot> = emptyList()):Dot {
+    val corners=listOf(Dot(right+gap,top),Dot(left-gap,top),Dot(right+gap,bottom),Dot(left-gap,bottom),
+        Dot(right,top-gap),Dot(left,bottom+gap))
+    return corners.firstOrNull { p -> view.includes(p,-gap) && used.none { it.distance(p)<2*gap } }
+        ?: corners.firstOrNull { view.includes(it,-gap) } ?: Dot(right,top)
+}
+
 // Prefer the upper left edge. For overlapping selections, move later labels
 // along their own boundaries so that both numbers remain legible.
 internal fun labelPositions(regions: List<Region>, zoom: Float): List<Dot> {

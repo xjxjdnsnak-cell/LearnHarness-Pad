@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { parseHTML } from "linkedom";
 import { setTimeout as wait } from "node:timers/promises";
-import { activate, project, identity, attach, nextControl } from "./usb-handwriting/main.js";
+import { activate, project, printedStem, identity, attach, nextControl } from "./usb-handwriting/main.js";
 import { ChoiceBridge } from "./usb-handwriting/choices.js";
 import { startReview, updateReview, feedbackPacket } from "./usb-handwriting/feedback.js";
 import { projectView } from "../../src/core/view.ts";
@@ -152,6 +152,86 @@ test("the learner's text and answer survive alongside the labelled worksheet",()
   assert.equal(practice.content.images.length,2);
 });
 
+test("paper rows use UTF-16 boundaries after image replacement, never A./B. found in the stem",()=>{
+  const input=quiz(true).input;
+  const {question:q}=input;
+  const src="data:image/png;base64,"+png;
+  q.question="**第 $2$ 题（共 $3$ 题）**\n\n📐 求 $f'(1)$\nA. 题干列表 ![切线]("+src+")";
+  q.context="B. 另一个已知条件";
+  q.explanation="private rationale";
+  q.options=[{value:"internal-1",label:"$2^2$\nB. 子步骤",description:"![举例]("+src+")"},
+    {value:"internal-2",label:"$12$"}];
+  const page=project(input);
+  const body="📐 求 $f'(1)$\nA. 题干列表 〔图 1 · 切线〕\nB. 另一个已知条件";
+  const start="**第 $2$ 题（共 $3$ 题）**\n\n"+body+"\n";
+  const first="A. $2^2$\nB. 子步骤  〔图 2 · 举例〕\n";
+  assert.equal(page.prompt,start+first+"B. $12$");
+  assert.deepEqual(page.rows,[start.length,start.length+first.length]);
+  assert.deepEqual(printedStem(page),{title:"第 2 题",body});
+  assert.deepEqual(page.sources,[{src},{src}]);
+  assert.doesNotMatch(page.prompt,/private|internal-|base64/);
+  q.options[1].value=q.options[0].value;
+  assert.equal(project(input).rows,undefined);
+  assert.equal(project(view).rows,undefined);
+  for(const prompt of ["第 2 题：求极限","第 2 题","A. 假设\nB. 已知"]) {
+    assert.equal(printedStem({prompt}).body,prompt);
+  }
+});
+
+test("sidebar uses the host renderer once, keeps the scroll and distinguishes receipt from submission",async()=>{
+  const rendered=[];
+  let disposed=0;
+  const question={...target.question,kind:"quiz",question:"**第 3 题**\n\n求 $x^2$ 的导数。"};
+  const input={...view,question};
+  const payloads=[];
+  const f=mount(async(_,m)=>{
+    if(m.op==="sync")payloads.push(m);
+    return {version:"v1",count:3,png};
+  },input,(slot,{text})=>{
+    rendered.push(text);
+    slot.textContent=text;
+    return {dispose(){disposed++;}};
+  });
+  try {
+    await wait(25);
+    const section=f.document.querySelector(".lh-paper-question");
+    const article=section.querySelector("article");
+    assert.deepEqual(rendered,["求 $x^2$ 的导数。"]);
+    assert.deepEqual(payloads[0].rows,project(input).rows);
+    assert.equal(section.querySelector("strong").textContent,"第 3 题");
+    assert.equal(section.querySelector("span").textContent,"电脑已收稿");
+    assert.match(f.document.querySelector(".lh-paper-bar").textContent,/3 笔/);
+    assert.equal(f.document.querySelector(".lh-local-row").hidden,true);
+    article.scrollTop=80;
+    await f.submit({...target,question});
+    assert.equal(section.querySelector("span").textContent,"电脑已收稿");
+    f.accept();
+    for(let i=0;i<25 && !section.textContent.includes("已随答案提交");i++)await wait(50);
+    assert.equal(section.querySelector("span").textContent,"已随答案提交");
+    assert.equal(article.scrollTop,80);
+    assert.equal(rendered.length,1);
+    assert.equal(disposed,0);
+  } finally { f.stop(); }
+  assert.equal(disposed,1);
+});
+
+test("sidebar blocks embedded images before rendering and falls back to inert text",async()=>{
+  const texts=[];
+  const input={...view,question:{...view.question,question:"$x$ ![参考][id]\n<img src='unknown'>",options:[]}};
+  const f=mount(async()=>({version:"v",count:0}),input,(_,{text})=>{
+    texts.push(text);
+    throw Error("renderer unavailable");
+  });
+  try {
+    await wait(25);
+    assert.equal(texts.length,1);
+    assert.doesNotMatch(texts[0],/!\[|<img/);
+    const article=f.document.querySelector(".lh-paper-question article");
+    assert.equal(article.textContent,input.question.question);
+    assert.equal(article.querySelector("img"),null);
+  } finally { f.stop(); }
+});
+
 test("the final read supplies labels even when the cached preview has a different role",async()=>{
   const f=mount(async (_,m)=>({version:m.op==="read"?"2":"1",count:1,png,
     roles:m.op==="read"?{final:0,draft:0,discarded:1}:{final:1,draft:0,discarded:0}}));
@@ -221,7 +301,7 @@ test("native practice thoughts and custom answers retain all existing inputs", (
   assert.equal(content.images.length,1);
 });
 
-function mount(call, initial=view) {
+function mount(call, initial=view, mountMarkdown) {
   const {document} = parseHTML("<html><body><div></div><aside></aside></body></html>");
   const control = document.querySelector("div");
   let item, hook, close, notify, resync;
@@ -231,7 +311,7 @@ function mount(call, initial=view) {
     registerTopBarItem(definition){ item=definition; return ()=>{}; },
     registerSubmissionInterceptor(definition){ hook=preparePluginSubmissionInterceptor(definition); return ()=>{}; },
     refreshSubmissions(){}, call,
-    ui:{openSidePanel(where,props,options){
+    ui:{mountMarkdown, openSidePanel(where,props,options){
       assert.equal(where,surfaceTarget);
       close=props.onClose;
       const dispose=props.content(document.querySelector("aside"),options.signal);

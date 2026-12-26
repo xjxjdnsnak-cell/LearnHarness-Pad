@@ -57,6 +57,11 @@ function request(input) {
       throw new Error("选项状态无效");
     choices={token,size,multi,selected,ready,...confidence(input.choices)};
   }
+  const rows=input.rows;
+  const withRows=op==="sync" && Array.isArray(rows) && rows.length>0 && rows.length<=26 &&
+    (!choices || choices.size===rows.length) && rows.every((at,i)=>Number.isInteger(at) && at>=0 &&
+      (!i || at>rows[i-1]+3) && (at===0 || prompt[at-1]==="\n") &&
+      prompt.startsWith(String.fromCharCode(65+i)+". ",at));
   let writing;
   if(op==="sync" && input.writing) {
     const {token,text,kind,ready}=input.writing;
@@ -77,7 +82,7 @@ function request(input) {
   return { owner, op, launch: op === "sync" && input.launch === true,
     key: pageKey(identity), known, figureId:input.figureId || "",
     ...(op === "sync" && uuid.test(input.watch) ? {watch:input.watch} : {}),
-    ...(op === "sync" ? { prompt,choices,feedback,writing } : {}) };
+    ...(op === "sync" ? { prompt,choices,feedback,writing,...(withRows ? {rows} : {}) } : {}) };
 }
 
 function exchange(link, message) {
@@ -183,7 +188,7 @@ function activate(ctx) {
     }
     if (["sync","notes","standby","access"].includes(message.op)) {
       message.station=device.id;
-      message.hostVersion="0.20";
+      message.hostVersion="0.21";
     }
     if(message.op==="end" || message.op==="standby")idle.cancel();
     if (message.op==="end" && ask.owner===message.owner) ask.clear();
