@@ -117,6 +117,8 @@ internal class PadLink(private val board: InkBoard) {
     private var socket: LocalServerSocket? = null
     var prompt by mutableStateOf("")
         private set
+    var printed by mutableStateOf(PaperQuestion())
+        private set
     var project by mutableStateOf("")
         private set
     var connected by mutableStateOf(false)
@@ -252,6 +254,7 @@ internal class PadLink(private val board: InkBoard) {
         feedback.reset()
         owner = ""
         prompt = ""
+        printed = PaperQuestion()
         project = ""
         page = ""
         connected = false
@@ -311,6 +314,9 @@ internal class PadLink(private val board: InkBoard) {
             } else project=""
             if (remote) wireless.watch(request) else wireless.live.stop()
             if (page != key || owner != client || text != prompt) {
+                val rows=request.optJSONArray("rows")?.takeIf { it.length() in 1..26 }
+                    ?.let { a -> List(a.length()) { a.optInt(it,-1) } }.orEmpty()
+                printed=PaperQuestion.read(text,rows)
                 idleBook.reset()
                 answers.reset(); confidence.reset()
                 written.reset()

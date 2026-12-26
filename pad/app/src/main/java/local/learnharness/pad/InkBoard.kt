@@ -100,6 +100,7 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
         private set
     internal fun flipRoles() { showRoles=!showRoles; dry.invalidate() }
     internal fun locate(x:Float,y:Float) {
+        followFigure=false
         updateCamera(camera.copy(dx=width/(2*density)-x*camera.scale,dy=height/(2*density)-y*camera.scale))
     }
     private val tints=java.util.WeakHashMap<Line,Stroke>()
@@ -157,12 +158,18 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
     private val checkPen=Runnable { flushPen() }
     private var origin: Float? = if (!preview && prefs.contains("top")) prefs.getFloat("top",0f) else null
     private var layoutPage: String? = ""
+    // WebView finishes measuring after the first sync frame. Fit the new
+    // figure only until the student first positions the paper or starts ink.
+    private var followFigure=false
+    private var orientation=resources.configuration.orientation
     internal fun alignPaper(y: Int) {
         val top = y / density
         val last = origin
-        if (last != null && layoutPage == page && last != top && active < 0) {
-            updateCamera(camera.reanchor(last,top))
-        }
+        val rotated=orientation!=resources.configuration.orientation
+        orientation=resources.configuration.orientation
+        if(followFigure) fitFigure(true)
+        else if (!rotated && last!=null && layoutPage==page && last!=top && active<0)
+            updateCamera(camera.fitReader(last,top,onQuestion))
         origin = top
         layoutPage = page
     }
@@ -365,7 +372,7 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
     internal fun switchPage(next: String): Boolean {
         if (next == page) return true
         if (draft!=null || (!idle() && status != "读取失败，已保护原稿") || panel != null || !saved) return false
-        if (onQuestion && next.length==64) previous=OriginalPage(frozen(),figure,paper)
+        if (onQuestion && next.length==64) previous=OriginalPage(frozen(),figure,paper,link.printed)
         saveCamera()
         capture = null
         math.select(Figure.FREE)
@@ -375,6 +382,7 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
         source = null
         resetDrawingCache()
         page = next
+        followFigure=false
         showRoles=false
         writingRole = StepRole.DRAFT
         roles = RoleCounts()
@@ -389,7 +397,7 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
         val top = origin
         if (top != null && prefs.contains(viewKey+"top")) {
             layoutPage = page
-            updateCamera(restored.reanchor(prefs.getFloat(viewKey+"top",top),top))
+            updateCamera(restored.fitReader(prefs.getFloat(viewKey+"top",top),top,onQuestion))
         } else {
             layoutPage = null
             updateCamera(restored)
@@ -405,18 +413,22 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
         figure = next
         revision++
         dry.invalidate()
-        if (next != null && !prefs.contains(viewKey+"s")) post { if (figure === next) locateFigure() }
+        followFigure=next!=null && !prefs.contains(viewKey+"s") && count==0
+        if(followFigure)post { if(figure===next && followFigure) fitFigure(true) }
         return true
     }
 
     internal fun locateFigure() {
-        val box = figure?.rect ?: return
-        if (active >= 0 || width == 0 || height == 0) return
-        val w = width / density
-        val h = height / density
-        val scale = minOf((w-32f)/box.width(),(h-32f)/box.height()).coerceIn(.25f,1.6f)
-        updateCamera(Camera(scale,(w-box.width()*scale)/2-box.left*scale,16f-box.top*scale))
+        followFigure=false
+        fitFigure(false)
         saveCamera()
+    }
+
+    private fun fitFigure(leaveRoom:Boolean) {
+        val box=figure?.rect ?: return
+        if(active>=0 || width==0 || height==0)return
+        val fitted=figureCamera(width/density,height/density,box.left,box.top,box.width(),box.height(),leaveRoom)
+        if(camera!=fitted)updateCamera(fitted)
     }
 
     internal fun canSubmit() = saved && idle() && panel == null
@@ -510,8 +522,16 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
         prefs.edit().putString("paper", value.name).apply()
         dry.invalidate()
     }
+    fun zoomBy(factor:Float) {
+        if (!idle() || reviewing) return
+        followFigure=false
+        val x=width/(2*density)
+        val y=height/(2*density)
+        updateCamera(camera.gesture(x,y,x,y,factor))
+        saveCamera()
+    }
     fun resetCamera() {
-        if (idle()) { updateCamera(Camera()); math.recenter(); saveCamera() }
+        if (idle()) { followFigure=false; updateCamera(Camera()); math.recenter(); saveCamera() }
     }
     private fun idle() = ready && active < 0 && pending.isEmpty()
     private fun updateCamera(next: Camera) {
@@ -529,6 +549,7 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
         edit.apply()
     }
     fun pan(a: Dot, b: Dot, c: Dot, d: Dot) {
+        followFigure=false
         updateCamera(camera.gesture((a.x+b.x)/(2*density), (a.y+b.y)/(2*density),
             (c.x+d.x)/(2*density), (c.y+d.y)/(2*density), c.distance(d)/a.distance(b).coerceAtLeast(1f)))
     }
@@ -610,6 +631,7 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
 
     private fun begin(e: MotionEvent, i: Int) {
         if (preview) parent?.requestDisallowInterceptTouchEvent(true)
+        followFigure=false
         if(onQuestion)link.cancelQueuedSubmission()
         gestures.cancel()
         pressureMax = 0f

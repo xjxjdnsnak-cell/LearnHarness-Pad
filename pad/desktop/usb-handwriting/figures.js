@@ -5,8 +5,7 @@ const snapshotId = /^[a-f0-9]{64}$/;
 
 // Only references to this session's snapshots or embedded image data resolve automatically.
 // External links are never fetched by the plugin or handed to the tablet.
-export function extractFigures(text, session) {
-  const sources=[];
+export function extractFigures(text, session, sources=[]) {
   const prefix="/api/chats/"+encodeURIComponent(session)+"/images/";
   const prompt=text.replace(/!\[([^\]\n]*)\]\(\s*<?([^\s)>]+)>?(?:\s+["'][^"\n']*["'])?\s*\)/g,
     (_,alt,url)=>{
@@ -105,8 +104,8 @@ export async function prepareFigure(image) {
   return {...image,box:[24,24,img.naturalWidth*scale,img.naturalHeight*scale]};
 }
 
-export function picker(add,panel,getContext,choose) {
-  const open=add("button",panel,"添加题图");
+export function picker(add,panel,getContext,choose,tools=panel) {
+  const open=add("button",tools,"添加题图");
   open.type="button";
   const dialog=add("dialog",panel);
   dialog.className="lh-picture-picker";
