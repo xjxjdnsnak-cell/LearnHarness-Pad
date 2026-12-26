@@ -25,6 +25,7 @@ function current(doc,page,input) {
 }
 
 export class WritingBridge {
+  reset() { this.last=undefined; }
   offer(doc,page,input) {
     const live=current(doc,page,input);
     if(!live) { this.last=undefined; return; }

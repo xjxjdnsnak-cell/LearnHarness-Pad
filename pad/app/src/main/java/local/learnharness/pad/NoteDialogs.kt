@@ -23,7 +23,8 @@ import java.util.Locale
 
 internal data class NoteDraft(val note: Note, val source: NoteSource? = null,
                          val ink: Map<Long,Line> = emptyMap(), val camera: Camera? = null,
-                         val answer:String="",val turns:String="",val resume:org.json.JSONObject?=null)
+                         val answer:String="",val turns:String="",val resume:org.json.JSONObject?=null,val refs:String="",
+                         val origin:String="",val correctAfter:Boolean=false)
 
 private val navy = Color(0xff294e88)
 private val soft = Color(0xffeff3fa)
@@ -32,15 +33,58 @@ private val shape = RoundedCornerShape(14.dp)
 
 private fun InkBoard.alert(message: String) = Toast.makeText(context,message,Toast.LENGTH_SHORT).show()
 
-private fun InkBoard.openPaper(uid: String) {
+private fun InkBoard.openPaper(uid: String,hit:NoteHit?=null) {
+    desk.openedHit=hit?.let { uid to it }
     if (link.prompt.isNotEmpty()) { desk.selected=uid; libraryOpen=false; desk.side=Side.NOTES }
     else if (switchPage(uid)) libraryOpen = false
     else alert("请抬笔并等待保存完成")
 }
 
+internal fun savedPositions(raw:String?):List<Pair<Float,Float>> =
+    raw.orEmpty().split(";").mapNotNull { ref->
+        val parts=ref.split(",")
+        if(parts.size!=2)return@mapNotNull null
+        val x=parts[0].toFloatOrNull() ?: return@mapNotNull null
+        val y=parts[1].toFloatOrNull() ?: return@mapNotNull null
+        if(x.isFinite() && y.isFinite()) x to y else null
+    }.distinct()
+
+// Reopen the statement and its clean figure on a fresh piece of paper. Do not
+// carry over annotations, hints in the title or tags, feedback, or answers.
+internal fun practiceCopy(original:Note,src:NoteSource):Pair<Note,NoteSource> {
+    require(src.uid==original.uid && src.prompt.isNotBlank())
+    val title=questionTitle(src.prompt)
+    val fresh=Note(title="重做 · "+title,project=original.project)
+    return fresh to NoteSource(fresh.uid,src.prompt,"",src.imageId,src.image)
+}
+
+@Composable private fun RetryQuestion(b:InkBoard,note:Note,src:NoteSource) {
+    var creating by remember { mutableStateOf(false) }
+    TextButton(enabled=!creating && b.saveLabel=="已存本机",onClick={
+        if(!b.canSubmit() || b.currentNote?.uid!=note.uid)return@TextButton
+        creating=true
+        val (fresh,statement)=practiceCopy(note,src)
+        b.notebook.create(fresh,statement,emptyMap()) { ok->
+            creating=false
+            if(!ok)b.alert("重做副本保存失败，原笔记已保留")
+            else if(b.currentNote?.uid==note.uid && b.link.prompt.isEmpty()) {
+                b.desk.practiceUid=fresh.uid
+                b.openPaper(fresh.uid)
+            } else b.alert("已保存重做副本，请在最近编辑中查看")
+        }
+    }) { Text(if(creating)"准备中…" else "新页重做") }
+}
+
 @Composable
 internal fun NoteHeader(b: InkBoard,note: Note) = key(note.uid) {
-    var tab by remember { mutableStateOf(if (note.body.isEmpty()) "" else "正文") }
+    val hit=b.desk.openedHit?.takeIf { it.first==note.uid }?.second
+    var tab by remember(hit) { mutableStateOf(hit?.tab?.takeIf { it.isNotBlank() } ?: when {
+        note.uid==b.desk.practiceUid -> "题干"
+        note.body.isNotEmpty() -> "正文"
+        else -> ""
+    }) }
+    val positions=remember(note.uid) { savedPositions(b.desk.prefs.getString("refs."+note.uid,null)) }
+    var focus by remember { mutableIntStateOf(0) }
     LaunchedEffect(note.trash) {
         if (note.trash) {
             while (b.currentNote?.uid == note.uid && b.currentNote?.trash == true && !b.switchPage(""))
@@ -51,15 +95,23 @@ internal fun NoteHeader(b: InkBoard,note: Note) = key(note.uid) {
     val src = b.source
     Column(Modifier.fillMaxWidth().background(soft).padding(horizontal=18.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically) {
-            Text(b.notebook.projects.resolve(note.project).name+"  /  "+note.title,
+            Text(b.notebook.projects.resolve(note.project).name+"  /  "+noteLabel(note.title),
                 Modifier.weight(1f),color=navy,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
+            Row(Modifier.weight(2.5f).horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
             if (b.figure != null) TextButton(onClick=b::locateFigure) { Text("定位题图") }
+            if(positions.isNotEmpty())TextButton(onClick={
+                val (x,y)=positions[focus]
+                b.locate(x,y)
+                focus=(focus+1)%positions.size
+            }) { Text(if(positions.size==1)"定位追问" else "定位追问 ${focus+1}/${positions.size}") }
             fun toggle(label: String) { tab = if (tab == label) "" else label }
             if (note.body.isNotEmpty()) TextButton(onClick={ toggle("正文") }) { Text(if(tab=="正文") "收起正文" else "正文") }
             if (!src?.prompt.isNullOrBlank()) TextButton(onClick={ toggle("题干") }) { Text(if (tab=="题干") "收起题干" else "题干") }
             if (!src?.feedback.isNullOrBlank()) TextButton(onClick={ toggle("反馈") }) { Text(if (tab=="反馈") "收起反馈" else "AI 反馈") }
             TextButton(onClick={ if(note.uid in b.desk.drafts) b.desk.resume(note.uid){b.draft=it} else b.draft = NoteDraft(note) }) { Text("编辑笔记") }
+            if(src!=null && src.prompt.isNotBlank()) RetryQuestion(b,note,src)
             TextButton(onClick={ b.openPaper("") }) { Text("自由草稿") }
+            }
         }
         if (src != null && tab.isNotEmpty()) key(tab) {
             when (tab) {
@@ -161,12 +213,12 @@ private fun Editor(b: InkBoard,draft: NoteDraft) {
                             Checkbox(on,toggle); Text(label, maxLines=2)
                         }
                     }
-                    if(src.prompt.isNotBlank()) part("题干与题图 · "+src.prompt.take(60),includeQuestion){includeQuestion=it}
+                    if(src.prompt.isNotBlank()) part("题干与题图 · "+noteLabel(src.prompt).trim().take(60),includeQuestion){includeQuestion=it}
                     if(draft.ink.isNotEmpty()) part("手写过程 · ${draft.ink.size} 笔",includeInk){includeInk=it}
                     if(includeInk && draft.ink.values.any { it.role==StepRole.DISCARDED })
                         part("包含作废步骤",includeDiscarded){includeDiscarded=it}
                     if(draft.answer.isNotBlank()) part("答案 · "+draft.answer,includeAnswer){includeAnswer=it}
-                    if(src.feedback.isNotBlank()) part("AI 反馈 · "+src.feedback.take(60),includeFeedback){includeFeedback=it}
+                    if(src.feedback.isNotBlank()) part("AI 反馈 · "+noteLabel(src.feedback).trim().take(60),includeFeedback){includeFeedback=it}
                     if(draft.turns.isNotBlank()) part("追问记录",includeTurns){includeTurns=it}
                 }
                 if(desk.error.isNotEmpty()) Text(desk.error,color=Color.Red)
@@ -190,7 +242,14 @@ private fun Editor(b: InkBoard,draft: NoteDraft) {
                         if(copying) desk.prefs.edit().putBoolean("turns",includeTurns).putBoolean("discarded",includeDiscarded).apply()
                         b.draft=null
                         draft.camera?.let { b.rememberView(note.uid,it) }
-                        if (!editing && !copying && b.link.prompt.isEmpty()) b.openPaper(note.uid)
+                        if(copying && includeInk && includeTurns && draft.refs.isNotBlank() && draft.ink.isNotEmpty()) {
+                            desk.prefs.edit().putString("refs."+note.uid,draft.refs).apply()
+                        }
+                        if(draft.correctAfter && draft.origin.isNotBlank() && includeInk && includeQuestion)
+                            b.rememberCopy(draft.origin,note.uid)
+                        if(draft.correctAfter && b.previous?.draft?.origin==draft.origin && b.link.prompt.isNotBlank())
+                            b.correct(note.uid)
+                        else if (!editing && !copying && b.link.prompt.isEmpty()) b.openPaper(note.uid)
                         else b.alert("已保存到「"+folder.name+"」")
                     }
                 }
@@ -201,7 +260,7 @@ private fun Editor(b: InkBoard,draft: NoteDraft) {
                         src.imageId.takeIf { includeQuestion },src.image.takeIf { includeQuestion })
                     book.create(updated,filtered,draft.ink.filterValues { includeInk && (includeDiscarded || it.role!=StepRole.DISCARDED) },done)
                 }
-            }) { Text(if (saving) "保存中" else if (editing || copying) "保存" else "创建") }
+            }) { Text(if (saving) "保存中" else if (draft.correctAfter) "保存并订正" else if (editing || copying) "保存" else "创建") }
         })
 }
 
@@ -209,6 +268,7 @@ private fun Editor(b: InkBoard,draft: NoteDraft) {
 private fun Library(b: InkBoard) {
     val book=b.notebook
     val linked=b.link.prompt.isNotEmpty()
+    val access=b.link.wireless.access
     var section by remember { mutableStateOf("最近编辑") }
     var project by remember { mutableStateOf("") }
     var query by remember { mutableStateOf("") }
@@ -219,10 +279,11 @@ private fun Library(b: InkBoard) {
     var sort by remember { mutableIntStateOf(0) }
     var compare by remember { mutableStateOf("") }
     if(compare.isNotBlank()) ConflictDialog(book,compare) { compare="" }
+    val hits=searchNotes(book,query,trash)
     val visible=book.items.filter { n ->
         val folder=book.projects.resolve(n.project)
         n.trash==trash && (section!="我的收藏" || n.favorite) &&
-            (section!="项目" || folder==selected) && n.matches(query,folder)
+            (section!="项目" || folder==selected) && (query.isBlank() || n.uid in hits)
     }.sortedWith(when(sort){ 1 -> compareByDescending { book.meta[it.uid]?.created ?: it.modified }; 2 -> compareBy { it.title }; else -> compareByDescending { it.modified } })
     val date=remember { SimpleDateFormat("yyyy.MM.dd  HH:mm",Locale.CHINA) }
     Dialog(onDismissRequest={ b.libraryOpen=false },properties=DialogProperties(usePlatformDefaultWidth=false)) {
@@ -267,10 +328,12 @@ private fun Library(b: InkBoard) {
                         },shape=shape) { Text("＋ 新建笔记") }
                         TextButton(onClick={ b.libraryOpen=false }) { Text("关闭") }
                     }
-                    OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),placeholder={Text("搜索标题、正文、标签或项目")},singleLine=true,
+                    OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),placeholder={Text("搜索项目、标题、标签、正文、题干或讲解")},singleLine=true,
                         shape=shape,trailingIcon={if(query.isNotEmpty()) TextButton(onClick={query=""}) { Text("清空") }})
                     if (book.error.isNotEmpty()) Text(book.error,color=Color.Red)
                     Text(when {
+                        access.permission!=null && !access.shared ->
+                            "仅做题 · 笔记同步已关闭 · ${book.waiting} 篇待同步 · ${book.conflicts.size} 项冲突 · 如需同步，请在「连接电脑」允许项目笔记"
                         linked -> "联动中 · 点击笔记在侧栏查阅 · ${book.waiting} 篇待确认 · ${book.conflicts.size} 项冲突"
                         trash -> "恢复后，笔记会回到所属项目。"
                         else -> "${book.waiting} 篇待确认 · ${book.conflicts.size} 项冲突 · 联动空闲时或打开电脑项目笔记时同步"
@@ -285,16 +348,17 @@ private fun Library(b: InkBoard) {
                     }
                     LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                         if(!trash) items(b.desk.drafts.keys.toList()) { uid ->
-                            TextButton(onClick={b.desk.resume(uid){ b.draft=it }}) { Text("继续编辑草稿 · "+b.desk.drafts[uid].orEmpty().ifBlank{"未命名"}) }
+                            TextButton(onClick={b.desk.resume(uid){ b.draft=it }}) { Text("继续编辑草稿 · "+noteLabel(b.desk.drafts[uid].orEmpty()).ifBlank{"未命名"}) }
                         }
                         items(visible,key={it.uid}) { n ->
                             Surface(shape=shape,border=if(cards) BorderStroke(1.dp,Color(0xffdee4ee)) else null,
                                 color=if(n.uid==b.currentNote?.uid) soft else Color.White) {
                                 Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically) {
-                                    if(n.count>0 || cards) Box(Modifier.size(if(cards) 132.dp else 62.dp).clickable(enabled=!trash){b.openPaper(n.uid)}) { NoteImage(book,n,true) }
-                                    Column(Modifier.weight(1f).clickable(enabled=!trash) { b.openPaper(n.uid) }.padding(6.dp)) {
+                                    if(n.count>0 || cards) Box(Modifier.size(if(cards) 132.dp else 62.dp).clickable(enabled=!trash){b.openPaper(n.uid,hits[n.uid])}) { NoteImage(book,n,true) }
+                                    Column(Modifier.weight(1f).clickable(enabled=!trash) { b.openPaper(n.uid,hits[n.uid]) }.padding(6.dp)) {
                                         NoteTitle(n,query)
-                                        if(n.body.isNotBlank()) Highlight(n.body.take(160).replace("**","").replace("\n"," "),query,if(cards) 3 else 1)
+                                        if(n.uid in hits) Highlight(hits.getValue(n.uid).description,query,2)
+                                        else if(n.body.isNotBlank()) Highlight(remember(n.body){ noteLabel(n.body.take(512)).replace("\n"," ").take(160) },query,if(cards) 3 else 1)
                                         if(book.meta[n.uid]?.parent?.isNotBlank()==true)
                                             TextButton(onClick={compare=n.uid}){Text("对比并处理冲突")}
                                         Text(book.projects.resolve(n.project).name+"  ·  "+date.format(Date(n.modified))+"  ·  "+n.count+" 笔",

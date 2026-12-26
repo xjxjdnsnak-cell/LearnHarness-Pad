@@ -22,10 +22,14 @@ import kotlinx.coroutines.withContext
 internal fun PairControls(link:WirelessLink) {
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
-    fun result(text:String?) {
-        if(text==null) return
-        runCatching { link.useLocal(true,text) }.onFailure {
-            Toast.makeText(context,"请使用电脑「手写」侧栏中最新的配对码",Toast.LENGTH_LONG).show()
+    var scanned by remember { mutableStateOf<String?>(null) }
+    fun result(text:String?) { if(text!=null) scanned=text }
+    scanned?.let { code ->
+        AccessDialog("连接这台电脑",false,{scanned=null}) { share ->
+            scanned=null
+            runCatching { link.useLocal(true,code,share) }.onFailure {
+                Toast.makeText(context,"请使用电脑「手写」侧栏中最新的配对码",Toast.LENGTH_LONG).show()
+            }
         }
     }
     val camera=rememberLauncherForActivityResult(ScanContract()) { result(it.contents) }
@@ -49,7 +53,8 @@ internal fun PairControls(link:WirelessLink) {
             result(text)
         }
     }
-    Text(if(link.experimental) link.status else if(link.roaming) "自动直连 · "+link.status else if(link.local) "局域网 · "+link.status else "请扫描电脑「手写」中的 iroh 配对码")
+    Text(if(link.experimental) link.status else if(link.roaming) "自动直连 · "+link.status else if(link.local) "局域网 · "+link.status else "无线连接 · 扫描电脑「手写」里的配对码")
+    StudyAccessRow(link.access)
     if(link.enrollment.isNotEmpty()) Text(link.enrollment,color=MaterialTheme.colorScheme.primary)
     Text("iroh 实验版会使用公共加密中继，直连可用时自动切换。",style=MaterialTheme.typography.bodySmall)
     if(!link.experimental && link.iroh.paired) TextButton(onClick={link.useIroh()}) { Text("切换到 iroh") }

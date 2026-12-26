@@ -158,7 +158,7 @@ class Lan {
     this.claim=null;
     this.cancel();
     const device={token:randomBytes(32).toString("hex"),key:randomBytes(32).toString("hex")};
-    this.save({...this.config,local:true,device});
+    this.save({...this.config,local:true,device,requireAccess:true});
     this.channel?.close();
     ws.send(JSON.stringify({device}),()=>ws.close());
     return this.status();

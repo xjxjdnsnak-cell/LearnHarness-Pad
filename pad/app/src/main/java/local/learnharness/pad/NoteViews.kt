@@ -26,9 +26,9 @@ import kotlinx.coroutines.*
     },maxLines=lines,overflow=TextOverflow.Ellipsis,fontSize=14.sp)
 }
 @Composable internal fun NoteTitle(n:Note,query:String) {
-    if('$' in n.title || "**" in n.title) QuestionMarkdown(n.title,70)
-    else if(query.isBlank()) Text(n.title,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis)
-    else Highlight(n.title,query,2)
+    val label=remember(n.title) { noteLabel(n.title) }
+    if(query.isBlank()) Text(label,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis)
+    else Highlight(label,query,2)
 }
 
 private val thumbnails=LruCache<String,Bitmap>(48)
@@ -53,7 +53,7 @@ private val renderWorker=Dispatchers.IO.limitedParallelism(1)
     picture?.let {
         if(small) Image(it.asImageBitmap(),"笔记缩略图",Modifier.fillMaxSize())
         else ZoomPicture(RegionImage(it,0),0)
-    } ?: if(small && n.count==0) { Text(n.body.take(48),Modifier.padding(8.dp),fontSize=12.sp) } else Unit
+    } ?: if(small && n.count==0) { Text(remember(n.body){noteLabel(n.body.take(160)).take(48)},Modifier.padding(8.dp),fontSize=12.sp) } else Unit
 }
 
 @Composable internal fun ConflictDialog(book:Notebook,uid:String,close:()->Unit) {
