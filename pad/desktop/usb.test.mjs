@@ -253,17 +253,17 @@ function mount(call, initial=view) {
     change(next,history){input=next;transcript=history;},accept(){for (const callback of accepted) callback();} };
 }
 
-test("only final ink enables an image-only text answer and survives host validation",async()=>{
+test("drafts and final ink enable image-only text answers, discarded work alone does not",async()=>{
   const at={...target,question:{...target.question,mode:"text",options:[],kind:"explain"}};
   const input={...answer,answer:{text:"",images:[]}};
-  for(const final of [0,1]) {
-    const f=mount(async()=>({version:"v",count:1,png,roles:{draft:1-final,final,discarded:0}}),
+  for(const [draft,final,discarded] of [[0,0,1],[1,0,0],[0,1,0]]) {
+    const f=mount(async()=>({version:"v",count:1,png,roles:{draft,final,discarded}}),
       {...view,...at,draft:{text:""}});
     try {
       await wait(30);
-      assert.equal(f.pending(at),!!final);
+      assert.equal(f.pending(at),!!(draft||final));
       const prepared=preparePluginSubmission(await f.submit(at,input),at);
-      if(final) {
+      if(draft||final) {
         validatePluginBuiltinSubmissionAnswer(at.question,prepared.answer);
         assert.equal(prepared.answer.images[0].data,png);
         assert.equal(prepared.thinking.images.length,0);

@@ -4,7 +4,7 @@ import androidx.compose.runtime.*
 import org.json.JSONObject
 
 internal data class Feedback(val id: String, val revision: String, val text: String,
-                             val phase: String, val next: String?) {
+                             val phase: String, val next: String?, val practice:Boolean=false) {
     val label: String get() = when (phase) {
         "waiting" -> "AI 正在准备反馈…"
         "advancing" -> "正在等待电脑打开下一题…"
@@ -53,6 +53,6 @@ internal class FeedbackState {
         val text = if (packet.has("text")) packet.getString("text") else
             current?.takeIf { it.id == id && it.revision == revision }?.text ?: return update(null)
         require(text.length <= 48000)
-        update(Feedback(id,revision,text,packet.getString("phase"),packet.optString("next").ifEmpty { null }))
+        update(Feedback(id,revision,text,packet.getString("phase"),packet.optString("next").ifEmpty { null },packet.optBoolean("practice")))
     }
 }

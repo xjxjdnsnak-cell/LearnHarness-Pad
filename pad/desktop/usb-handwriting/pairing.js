@@ -1,3 +1,8 @@
+export function connectionLabel({direct,rtt,wireless}) {
+  const via=direct ? direct+(["加密中继","iroh"].includes(direct)?"":" 直连") : wireless?"无线":"USB";
+  return via+(direct && Number.isFinite(rtt)?" · "+rtt+" ms":"");
+}
+
 export function pairing(add,panel,configure) {
   const row=add("section",panel);
   row.className="lh-local-row";
@@ -25,10 +30,19 @@ export function pairing(add,panel,configure) {
   const switcher=add("button",card);
   const forget=add("button",card,"解除局域网配对");
   const unbind=add("button",card,"解除跨网扫码配对");
+  const station=add("div",card);
+  const usbLabel=add("label",card,"USB 应用 ");
+  const usb=add("select",usbLabel);
+  for(const [value,name] of [["auto","自动 · 优先 iroh 实验版"],["iroh","仅 iroh 实验版"],["original","仅原版"]])
+    add("option",usb,name).value=value;
+  usb.onchange=()=>run({action:"usbApp",value:usb.value});
   const dismiss=add("button",card,"关闭");
   let info={},timer,disposed=false,confirmForget=false,busy=false;
   function show(next) {
     info=next;
+    for(const option of usb.options)option.selected=option.value===(info.usbApp||"auto");
+    usbLabel.hidden=!!info.code;
+    station.textContent=(info.station?"本机 "+info.station+" · ":"")+"请在平板核对编号。新配对仅做题，允许笔记同步后也会传回收站。";
     if(!url.value)url.value=info.endpoint||"";
     label.textContent=info.experimental?(info.route||"iroh · 等待连接"):info.auto?"自动直连 · 同网优先":info.local ? (info.lan?"局域网 · 已配对":"局域网 · 待配对") :
       info.wide?"跨网直连":"无需公网 · 同一 Wi-Fi 或热点";

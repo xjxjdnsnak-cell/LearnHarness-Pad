@@ -1,4 +1,8 @@
 // Keep note editing out of the host's submission and AI channels.
+import { connectionLabel } from "./pairing.js";
+
+import {label} from "./note-label.cjs";
+
 export function notebook(add,panel,header,begin) {
   const open=add("button",header,"项目笔记");
   const dialog=add("dialog",panel);
@@ -22,11 +26,12 @@ export function notebook(add,panel,header,begin) {
   projects.setAttribute("aria-label","电脑项目");
   const search=add("input",nav);
   search.type="search";
-  search.placeholder="搜索标题、标签或项目";
+  search.placeholder="搜索项目、标题、标签、正文、题干或讲解";
+  search.setAttribute("aria-label",search.placeholder);
   const list=add("nav",nav);
   const page=add("article",body);
   let session,timer,data,selected,shown,reader,ticket=0;
-  let conflictUntil=0;
+  let conflictUntil=0,searchTicket=0,typing;
   let editing=false,saving=false;
   function markdown(text,parent=page) {
     const slot=add("div",parent);
@@ -128,25 +133,39 @@ export function notebook(add,panel,header,begin) {
     (n?text:title).focus();
   }
   create.onclick=()=>edit(null);
-  function render() {
+  async function render() {
+    const seq=++searchTicket;
+    const query=search.value.trim();
+    const removed=filter.value==="trash";
+    let hits;
+    if(query) {
+      try {
+        const rows=await session.call({op:"searchNotes",query,trash:removed});
+        if(!session || editing || seq!==searchTicket)return;
+        hits=new Map(rows.map(r=>[r.uid,r]));
+      } catch {
+        if(session && seq===searchTicket)status.textContent="本机搜索失败，请重试";
+        return;
+      }
+    }
     const names=new Map(data.projects.map(p=>[p.id,p.name]));
     const folder=n=>names.has(n.project)?n.project:"";
     const name=n=>names.get(n.project)||"未分类";
-    const terms=search.value.trim().toLowerCase().split(/\s+/);
-    const removed=filter.value==="trash";
     const rows=(removed?data.trash||[]:data.notes).filter(n=>
       (filter.value!=="favorite" || n.favorite) &&
       (projects.value==="*" || projects.value===folder(n)) &&
-      terms.every(q=>[n.title,n.tags,name(n)].some(s=>s.toLowerCase().includes(q))));
+      (!hits || hits.has(n.uid)));
     const current=rows.find(n=>n.uid===selected)||rows[0];
     selected=current?.uid;
     list.replaceChildren();
     for(const n of rows) {
       const button=add("button",list);
       button.setAttribute("aria-pressed",String(n===current));
-      add("b",button,(n.favorite?"★  ":"")+n.title);
+      add("b",button,(n.favorite?"★  ":"")+label(n.title));
       add("small",button,name(n)+" · "+n.count+" 笔"+(n.dirty?" · 待同步":""));
       if(n.tags) add("small",button,"#"+n.tags.replaceAll(" ","  #"));
+      const match=hits?.get(n.uid);
+      if(match)add("small",button,match.field+" · "+match.excerpt);
       button.onclick=()=>{selected=n.uid;render();};
     }
     if(current && current.version===shown) return;
@@ -159,7 +178,7 @@ export function notebook(add,panel,header,begin) {
       add("p",page,removed?"回收站里没有匹配的笔记":data.notes.length?"当前筛选下没有笔记":"点「＋ 新建笔记」，或在平板把题目存为笔记。");
       return;
     }
-    const title=add("h2",page,current.title);
+    const title=add("h2",page,label(current.title));
     add("small",page,name(current)+"  /  "+new Date(current.modified).toLocaleString()+(current.dirty?"  /  待同步":""));
     session.call({op:"note",uid:current.uid}).then(n=>{
       if(ticket!==check) return;
@@ -202,7 +221,12 @@ export function notebook(add,panel,header,begin) {
     projects.dataset.ready="1";
     render();
   }
-  filter.onchange=projects.onchange=search.oninput=()=>{if(data && !editing)render();};
+  filter.onchange=projects.onchange=()=>{if(data && !editing)void render();};
+  search.oninput=()=>{
+    searchTicket++;
+    clearTimeout(typing);
+    typing=setTimeout(()=>{if(session && data && !editing)void render();},90);
+  };
   async function sync(active) {
     if(session!==active) return;
     const poll=active.poll=(active.poll||0)+1;
@@ -211,6 +235,7 @@ export function notebook(add,panel,header,begin) {
       if(editing || saving) return;
       const next=await active.call({op:"notes",owner:active.owner,usb:active.usb,launch:active.launch});
       if(session!==active || poll!==active.poll || saving) return;
+      active.resume=!!next.resume;
       if(data && next.notes.some(n=>n.title.startsWith("冲突副本 · ") &&
           !data.notes.some(old=>old.uid===n.uid))) conflictUntil=Date.now()+15000;
       display(next);
@@ -218,11 +243,11 @@ export function notebook(add,panel,header,begin) {
       status.textContent=next.pending ? "同步中 · 剩余 "+next.pending+" 份" :
         conflictUntil>Date.now() ? "两端修改有冲突，已保留两版 · 可搜索「冲突副本」" :
         "已同步 · "+next.notes.length+" 份";
-      if(next.direct) status.textContent+=" · "+next.direct+" 直连"+
-        (Number.isFinite(next.rtt) ? " · "+next.rtt+" ms" : "");
+      status.textContent+=" · "+connectionLabel(next);
       if(next.pending) delay=70;
     } catch(e) {
-      if(session===active && poll===active.poll && !editing && !saving) status.textContent="电脑本地 · "+e.message+" · 自动重试";
+      if(session===active && poll===active.poll && !editing && !saving)
+        status.textContent=e.message?.includes("仅做题") ? "本机副本 · "+e.message : "电脑本地 · "+e.message+" · 自动重试";
     } finally {
       active.launch=false;
       if(session===active && poll===active.poll) timer=setTimeout(()=>sync(active),delay);
@@ -232,7 +257,7 @@ export function notebook(add,panel,header,begin) {
     session=active;
     status.textContent="正在同步…";
     mode.hidden=!active.paired;
-    mode.textContent=active.usb?"切换到直连":"切换到 USB";
+    mode.textContent=active.usb?"切换到无线":"切换到 USB";
     void sync(active);
   }
   open.onclick=async()=>{
@@ -248,12 +273,14 @@ export function notebook(add,panel,header,begin) {
   };
   mode.onclick=()=>{
     clearTimeout(timer);
-    start({...session,usb:!session.usb,launch:true});
+    start({...session,usb:!session.usb,launch:true,resume:false});
   };
   close.onclick=()=>dialog.close();
   dialog.oncancel=e=>{if(editing || saving) e.preventDefault();};
   const dispose=()=>{
     clearTimeout(timer);
+    clearTimeout(typing);
+    searchTicket++;
     reader?.abort();
     page.replaceChildren();
     ticket++;
@@ -261,7 +288,7 @@ export function notebook(add,panel,header,begin) {
     shown=null;
     const old=session;
     session=null;
-    old?.finish(old.usb);
+    old?.finish(old.usb,old.resume);
   };
   dialog.onclose=dispose;
   return dispose;

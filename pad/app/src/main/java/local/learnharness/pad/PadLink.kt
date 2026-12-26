@@ -56,10 +56,11 @@ internal fun RoleCounts.json() = JSONObject().put("draft",draft).put("final",fin
 internal data class PageSnapshot(val key: String, val version: String, val count: Int, val strokes: Map<Long,Line>?,
                                  val figure: QuestionFigure?, val roles: RoleCounts, val tap: JSONObject? = null,
                                  val feedbackRevision: String? = null, val advance: String? = null,
-                                 val ask: JSONObject? = null, val write:JSONObject?=null, val background:Boolean=false, val retry:Int=0) {
+                                 val ask: JSONObject? = null, val write:JSONObject?=null, val background:Boolean=false, val retry:Int=0,
+                                 val checkId:String?=null) {
     fun header(): JSONObject = JSONObject().put("key",key).put("version",version).put("count",count)
         .put("figureId",figure?.id.orEmpty()).put("roles",roles.json()).put("tap",tap)
-        .put("write",write).put("background",background).put("retry",retry).put("feedbackRevision",feedbackRevision).put("advance",advance).put("ask",ask)
+        .put("write",write).put("checkId",checkId).put("background",background).put("retry",retry).put("feedbackRevision",feedbackRevision).put("advance",advance).put("ask",ask)
     // Frozen immutable strokes, never the current viewport, selection or tool overlays.
     fun encode(submit: Boolean, notebook: Boolean = false): JSONObject {
         val result = header()
@@ -102,9 +103,12 @@ internal data class PageSnapshot(val key: String, val version: String, val count
     }
 }
 
+private val SELECTED_LETTERS=Regex("[A-Z](?:、[A-Z]){0,25}")
+
 internal class PadLink(private val board: InkBoard) {
     private val main = Handler(Looper.getMainLooper())
     private val epoch = UUID.randomUUID().toString()
+    private val idleBook=IdleBook()
     private val ticket = File(board.context.filesDir,"pad-link")
     private var owner = ""
     private var declined = ""
@@ -120,6 +124,32 @@ internal class PadLink(private val board: InkBoard) {
     val desk get()=board.desk
     val questionKey get()=page
     val written=WrittenAnswer(desk.prefs)
+    val handIns=HandIns(desk.prefs)
+    val checking get()=answers.uncertain || written.uncertain
+    fun cancelQueuedSubmission() { answers.cancelQueued(); written.cancelQueued() }
+    val submissionLabel:String get()=when {
+        answers.accepted -> handIns.current?.takeIf { it.state=="accepted" }?.let {
+            "已提交 · ${it.count} 笔"
+        } ?: "已提交"
+        (checking || handIns.waiting) && !connected -> "提交结果待确认 · 重连后自动核对"
+        handIns.waiting && handIns.inFlight -> "正在提交本题…"
+        checking -> "提交结果待确认 · 请先核对电脑作答记录，勿重复提交"
+        !handIns.waiting && (answers.pending==AnswerControl.SUBMIT || written.pending) &&
+            board.saveLabel!="已存本机" -> "正在保存最后一笔，随后提交…"
+        handIns.waiting || answers.pending==AnswerControl.SUBMIT || written.pending -> "正在提交本题…"
+        handIns.refused || answers.notSent || written.notSent -> "本次未提交 · 请核对后重试"
+        else -> ""
+    }
+    private fun resolve(request:JSONObject,immediate:Boolean) {
+        val result=request.optJSONObject("result")
+        when(handIns.receive(page,result,immediate)) {
+            "accepted" -> { answers.confirm(); written.confirm() }
+            "unsent" -> { answers.reset(); written.confirm() }
+            null -> if(immediate && result==null && !handIns.supported) {
+                answers.confirm(); written.confirm()
+            }
+        }
+    }
     var acknowledged by mutableStateOf("")
     private var selected by mutableStateOf("")
     fun answerSummary()=if(answers.choices!=null) selected else written.text.ifBlank { selected }
@@ -133,7 +163,30 @@ internal class PadLink(private val board: InkBoard) {
         private set
     var askToken by mutableStateOf("")
         private set
+    var standby by mutableStateOf(false)
+        private set
+    var hostVersion by mutableStateOf("")
+        private set
+    private var contact=""
+    private val expire=Runnable { forgetContact() }
+    private fun forgetContact() {
+        main.removeCallbacks(expire)
+        contact=""
+        idleBook.reset()
+        standby=false
+        hostVersion=""
+        wireless.access.clear()
+    }
+    private fun identify(request:JSONObject,remote:Boolean,client:String):Boolean {
+        contact=client
+        standby=request.optString("op")=="standby"
+        hostVersion=request.optString("hostVersion").takeIf { it.matches(Regex("[0-9.]{1,12}")) }.orEmpty()
+        main.removeCallbacks(expire)
+        main.postDelayed(expire,if(request.optString("op")=="notes") 46000L else 6500L)
+        return wireless.identify(remote,request.optString("station"),client)
+    }
     private fun lost() {
+        if(connected)forgetContact()
         connected = false
         quotes.chat.disconnected()
         written.lost()
@@ -142,6 +195,10 @@ internal class PadLink(private val board: InkBoard) {
         feedback.cancel()
     }
     private val offline = Runnable { lost(); wireless.live.stop() }
+    private fun heartbeat() {
+        main.removeCallbacks(offline)
+        main.postDelayed(offline,3500)
+    }
     val wireless by lazy { WirelessLink(board.context.applicationContext, ::exchange) {
         if (transport == "无线") lost()
     } }
@@ -169,21 +226,25 @@ internal class PadLink(private val board: InkBoard) {
         }
     }
 
-    fun pause() { resumed = false; lost(); wireless.pause() }
+    fun pause() { resumed = false; lost(); forgetContact(); wireless.pause() }
     fun close() {
         pause()
+        idleBook.close()
         main.removeCallbacks(offline)
         runCatching { socket?.close() }
         socket = null
     }
 
-    fun leave(): Boolean {
+    fun leave(keepContact:Boolean=false): Boolean {
         if (!board.returnToPaper()) return false
+        if(!keepContact)forgetContact()
+        main.removeCallbacks(offline)
         wireless.live.stop()
-        declined = owner
+        declined = if(keepContact) "" else owner
         askToken = ""
         quotes.clear()
         answers.reset(); confidence.reset()
+        handIns.reset()
         written.reset()
         selected=""
         board.previous=null
@@ -204,25 +265,38 @@ internal class PadLink(private val board: InkBoard) {
         check(resumed) { "请在平板上打开 Learn Harness Pad" }
         val client = UUID.fromString(request.getString("owner")).toString()
         val op = request.getString("op")
-        if (op == "notes") {
+        // Exiting must also stop standby probes and background notebook transfers.
+        check(op=="end" || client!=declined) { "平板已退出，请关闭侧栏后重新连接" }
+        if (op=="standby" || op=="access" || op=="notes") {
             check(!connected || owner == client) { "请先退出另一台电脑的联动" }
+            check(board.correction==null) { "请先从订正副本返回本题" }
+            if(op=="standby" && owner==client)check(leave(keepContact=true)) { "请抬笔并等待保存" }
+            idleBook.reset()
+            val allowed=identify(request,remote,client)
+            if(op!="notes" || request.optBoolean("probe"))return null
+            check(allowed) { "仅做题 · 请在平板允许同步项目笔记" }
             if(request.optBoolean("background")) check(owner==client && page.isNotEmpty()) { "本题联动已结束" }
-            else if (owner.isNotEmpty()) check(leave()) { "请抬笔并等待保存" }
+            else if (owner.isNotEmpty()) check(leave(keepContact=true)) { "请抬笔并等待保存" }
             board.notebook.receive(request.optJSONArray("projects"))
             return null
         }
         if (op == "end") {
             if (owner == client) check(leave()) { "请抬笔后退出" }
+            if (contact == client) forgetContact()
             return null
         }
-        check(client != declined) { "平板已退出，请关闭侧栏后重新连接" }
         val key = request.getString("key")
         val figureId = request.optString("figureId")
         require(key.matches(Regex("[0-9a-f]{64}")))
         if (op == "receipt") {
-            if (client == owner && page == key) { answers.confirm(); written.confirm() }
+            if (client == owner && page == key) {
+                if(connected)heartbeat()
+                resolve(request,true)
+            }
             return null
         }
+        if(board.correction!=null)
+            check(op=="sync" && page==key && owner==client) { "平板正在订正笔记，请先返回本题" }
         if (op == "sync") {
             check(!connected || owner == client) { "平板正在连接另一道题，请先退出" }
             val text = if (remote && page == key && owner == client && !request.has("prompt"))
@@ -231,12 +305,18 @@ internal class PadLink(private val board: InkBoard) {
             val figure = if (figureId.isEmpty()) null else decoded ?: board.figure?.takeIf { it.id == figureId }
             check(figure?.id.orEmpty() == figureId) { "请重新同步题图" }
             check(board.switchPage(key) && board.setFigure(figure)) { "请抬笔、关闭弹窗并等待保存" }
-            board.notebook.receive(request.optJSONArray("projects"))
-            if (page != key || request.has("project")) project = request.optString("project")
+            if(identify(request,remote,client)) {
+                board.notebook.receive(request.optJSONArray("projects"))
+                if (page != key || request.has("project")) project = request.optString("project")
+            } else project=""
             if (remote) wireless.watch(request) else wireless.live.stop()
             if (page != key || owner != client || text != prompt) {
+                idleBook.reset()
                 answers.reset(); confidence.reset()
                 written.reset()
+                handIns.open(key)
+                if(handIns.waiting) answers.uncertain=true
+                if(handIns.current?.state=="accepted") answers.confirm()
                 selected=""
                 desk.loadHistory(key)
                 desk.side=null
@@ -257,33 +337,82 @@ internal class PadLink(private val board: InkBoard) {
         val offer = Choices.parse(request.optJSONObject("choices"))
         transport = if (remote) "无线" else "USB"
         connected = true
-        main.removeCallbacks(offline)
-        main.postDelayed(offline,3500)
-        feedback.receive(request.optJSONObject("feedback"))
+        heartbeat()
+        handIns.supported=request.optBoolean("handIn")
+        handIns.tick()
+        resolve(request,false)
+        val packet=request.optJSONObject("feedback")
+        feedback.receive(packet)
         val ready = board.canSubmit()
         if(offer!=null) selected=offer.selected.sorted().joinToString("、") { ('A'+it).toString() }
+        // On a cold reconnect the dock is already gone. Use the selection
+        // confirmed in this review, not a stale draft or inferred correct answer.
+        if(feedback.current!=null && packet!=null && packet.has("selected")) {
+            packet.optString("selected").takeIf { it.matches(SELECTED_LETTERS) }?.let { selected=it }
+        }
         acknowledged=request.optString("known")
-        if(feedback.current!=null) { answers.confirm(); written.confirm() }
+        if(feedback.current!=null) { handIns.confirmed(); answers.confirm(); written.confirm() }
         val writing = request.optJSONObject("writing")
         val source = if (feedback.current != null || answers.accepted) null
             else request.optJSONObject("choices") ?: writing
         val token = source?.optString("token")
         val level = confidence.sync(token, source?.optInt("confidence",-1))
         val adjustment = level?.let { JSONObject().put("token",token).put("confidence",it) }
-        val tap = answers.sync(offer,ready)
+        val tap = answers.sync(offer,ready && adjustment==null && !handIns.waiting)?.let {
+            JSONObject().put("token",requireNotNull(offer).token).put("index",it).put("version",frame.version).apply {
+                if(it==AnswerControl.SUBMIT)handIns.issue(key,frame.version,frame.count,this)
+            }
+        }
         val write = when {
-            feedback.current!=null || answers.accepted -> null
+            feedback.current!=null || answers.accepted || answers.uncertain -> null
             offer==null && adjustment!=null -> adjustment
             confidence.pending!=null -> null
-            else -> written.sync(page,writing,frame.version,ready)
+            else -> written.sync(page,writing,frame.version,ready,
+                frame.roles.draft>0 || frame.roles.final>0 || written.kind=="thinking" && frame.count>0)
         }
+        if(write?.optBoolean("submit")==true)handIns.issue(key,frame.version,frame.count,write)
         val ask = request.optJSONObject("ask")
         askToken = ask?.optString("token").orEmpty()
         supportsQuotes = ask?.optBoolean("quotes")==true
         supportsMixed = ask?.optBoolean("mixed")==true
-        return frame.copy(retry=desk.retry,write=write,background=ready && !quotes.chat.busy && tap==null && adjustment==null && write==null,ask=quotes.chat.sync(ask),
-            tap = if (offer!=null && adjustment!=null) adjustment else tap?.let { JSONObject().put("token",requireNotNull(offer).token).put("index",it).put("version",frame.version) },
+        val idle=ready && !quotes.chat.busy && !handIns.waiting && !checking &&
+            tap==null && adjustment==null && write==null && feedback.request==null &&
+            frame.version==request.optString("known")
+        return frame.copy(retry=desk.retry,write=write,background=idle,ask=quotes.chat.sync(ask),
+            checkId=handIns.current?.takeIf { it.state=="pending" }?.id,
+            tap = if (offer!=null && adjustment!=null) adjustment else tap,
             feedbackRevision = feedback.current?.revision, advance = if (ready) feedback.request else null)
+    }
+
+    private fun borrow(frame:PageSnapshot,request:JSONObject,epoch:Int,allowed:()->Boolean):JSONObject? {
+        val data=request.optJSONObject("book") ?: run {
+            if(frame.background && !request.optBoolean("bookHold"))idleBook.reset()
+            return null
+        }
+        if(!frame.background || !allowed())return null
+        val id=data.optString("id").take(36)
+        val result=JSONObject().put("id",id)
+        val session=request.getString("owner")
+        return try {
+            val part=BookPart(id,data.getInt("offset"),data.getInt("read"),data.getString("chunk"),data.getBoolean("last"))
+            val reply=idleBook.step(part,"$epoch/$session/${frame.key}") { text,current ->
+                val message=JSONObject(text)
+                check(message.getString("op")=="notes" && message.optBoolean("background") &&
+                    message.getString("owner")==session && allowed() && current())
+                main.post {
+                    if(allowed() && session==owner && frame.key==page) {
+                        runCatching { board.notebook.receive(message.optJSONArray("projects")) }
+                        if(message.has("project"))project=message.optString("project")
+                    }
+                }
+                board.notebook.exchange(message) { current() && allowed() }.toString()
+            }
+            if(!allowed())return null
+            result.put("next",reply.next).put("read",reply.read).put("chunk",reply.chunk).put("last",reply.last)
+        } catch(_:Exception) {
+            idleBook.reset()
+            result.put("failed",true)
+        }
     }
 
     private fun serve(client: LocalSocket, secret: String) {
@@ -308,16 +437,29 @@ internal class PadLink(private val board: InkBoard) {
         }
         val task = FutureTask {
             check(active()) { "连接已关闭" }
-            handle(request,delta != null,decoded)
+            handle(request,delta != null,decoded) to wireless.access.generation
         }
         main.post(task)
         return try {
-            val frame = task.get(2500,TimeUnit.MILLISECONDS)
-            if (request.optString("op") == "notes") return board.notebook.exchange(request)
+            val (frame,epoch) = task.get(2500,TimeUnit.MILLISECONDS)
+            val op=request.getString("op")
+            fun allowed()=active() && wireless.access.allowed(epoch)
+            if(op=="standby" || op=="access" || op=="notes" && request.optBoolean("probe"))
+                return JSONObject().put("shareNotes",allowed()).put("ready",op=="standby")
+            if(op=="notes") {
+                val reply=board.notebook.exchange(request,::allowed)
+                check(allowed()) { "已停止笔记同步" }
+                return reply.put("resume",true)
+            }
             if (frame == null) return JSONObject().put("ended",true)
-            if (delta != null && request.getString("op") == "sync")
-                delta.encode(frame, request.optString("known"))
-            else frame.encode(request.getString("op")=="read")
+            val result=if (delta != null && op=="sync") delta.encode(frame, request.optString("known"))
+                else frame.encode(op=="read")
+            if(op=="sync") {
+                if(!allowed())idleBook.reset()
+                else result.put("book",borrow(frame,request,epoch,::allowed))
+                result.put("shareNotes",allowed()).put("bookV1",true)
+            }
+            result
         } catch (e: Exception) {
             task.cancel(false)
             val cause = e.cause ?: e

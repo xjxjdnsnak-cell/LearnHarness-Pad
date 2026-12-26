@@ -95,6 +95,7 @@ class MainActivity : ComponentActivity() {
                     Footer(board,side && !split) { pane=if(reply==null) QuestionPane.PROMPT else QuestionPane.FEEDBACK }
                     Panels(board)
                     NoteDialogs(board)
+                    board.correction?.let { CorrectionSheet(board,it) { pane=QuestionPane.PROMPT } }
                     StartGuide(board)
                 }
                 if(!overlay) StudyPanel(board)
@@ -151,11 +152,11 @@ private fun QuestionStrip(board: InkBoard, pane: QuestionPane, rail:Boolean, sel
                     select(if(reading) QuestionPane.PROMPT else QuestionPane.FEEDBACK)
                 }) { Text(if(reply==null) "上题反馈" else "AI 反馈",color=if(reading)navy else muted,
                     fontWeight=if(reading)FontWeight.Bold else FontWeight.Normal) }
-                if(link.hasFigure && reply?.next==null) TextButton(onClick=link::locateFigure){Text("题图")}
+                if(!prior && link.hasFigure && reply?.next==null) TextButton(onClick=link::locateFigure){Text("题图")}
             }
             if(board.capture==null) reply?.next?.let { ticket ->
                 Button(onClick={feedback.advance(ticket)},enabled=link.connected && feedback.request==null,
-                    shape=curve,contentPadding=PaddingValues(horizontal=10.dp)) {Text("下一题")}
+                    shape=curve,contentPadding=PaddingValues(horizontal=10.dp)) {Text(if(reply.practice)"再练一道" else "下一题")}
             }
             Box {
                 Tool("本题操作",Glyph.MORE){menu=true}
@@ -178,11 +179,17 @@ private fun QuestionStrip(board: InkBoard, pane: QuestionPane, rail:Boolean, sel
         }
         val notice=when{
             waiting -> "请抬笔并等保存完成后再退出"
+            !link.connected && link.answers.accepted -> link.submissionLabel+
+                if(reply?.phase=="done") " · 电脑离线" else " · 重连后继续接收讲解"
+            !link.connected && (link.handIns.waiting || link.checking) -> link.submissionLabel
+            !link.connected && (link.handIns.refused || link.answers.notSent || link.written.notSent) ->
+                "本次未提交 · 可继续写，重连后请重新提交"
             !link.connected -> "连接中断 · 继续写，重连后同步"
             feedback.request!=null -> "正在切题 · 请抬笔"
-            prior -> "上一题反馈 · 画布仍属于本题"
-            link.answers.accepted && reply==null -> "已提交 · 等待反馈"
-            reading && reply!=null && reply.phase!="done" -> reply.label
+            prior -> "上题讲解 · 订正时单独保存，不改原答卷"
+            link.answers.accepted && reply==null -> link.submissionLabel+" · 正在等待讲解"
+            link.submissionLabel.isNotBlank() && reply==null -> link.submissionLabel
+            reading && reply!=null -> listOf(link.submissionLabel,reply.label).filter(String::isNotBlank).joinToString(" · ")
             else -> ""
         }
         if(notice.isNotEmpty()) Text(notice,color=if(link.connected)navy else Color(0xff99520e),fontSize=13.sp)
@@ -193,6 +200,18 @@ private fun QuestionStrip(board: InkBoard, pane: QuestionPane, rail:Boolean, sel
             else if(shown!=null) key(shown.id){
                 if(shown.text.isNotBlank()) QuestionMarkdown(shown.text,limit,reply?.let{quotes},reply,"feedback")
                 else Text(when(shown.phase){"done"->"这次没有文字讲解。";"error"->"请在电脑检查回复。";else->"等待讲解…"},color=muted)
+            }
+        }
+        if(board.capture==null && !typing && reading && (prior || reply?.phase=="done" || reply?.phase=="error")) {
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                val copy=if(prior)board.previousCopy() else null
+                TextButton(enabled=board.canRequestSubmit && board.saveLabel=="已存本机" && (!prior || board.previous!=null),
+                    onClick={
+                        if(prior)board.previousCopy()?.let(board::correct) ?: board.copyPrevious(true)
+                        else board.copyPaper()
+                    }) {
+                    Text(when { copy!=null -> "订正上题副本"; prior -> "保存并订正上题"; else -> "保存本题" })
+                }
             }
         }
         if(board.capture==null && !typing) QuoteBar(link,expanded||reading && reply!=null,board::beginCapture)
@@ -244,6 +263,52 @@ private fun Tool(name: String, icon: Glyph, active: Boolean = false, enabled: Bo
         IconLine(icon, tint)
         if (label) Text(name, Modifier.padding(start = 6.dp), color = tint, fontSize = 14.sp,
             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
+    }
+}
+
+// The editor owns an independent note paper. It never replaces the linked
+// question's board, opens a transport or contributes strokes to a submission.
+@Composable private fun CorrectionSheet(owner:InkBoard,sheet:InkBoard,returnToQuestion:()->Unit) {
+    var explain by remember(sheet) { mutableStateOf(false) }
+    val finished=sheet.saveLabel=="已存本机" && sheet.canSubmit()
+    val canClose=finished || sheet.status.startsWith("读取失败")
+    fun close() {
+        if(canClose) {
+            sheet.saveCamera()
+            owner.correction=null
+            if(owner.link.prompt.isNotBlank())returnToQuestion()
+        }
+    }
+    androidx.compose.ui.window.Dialog(onDismissRequest=::close,
+        properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)) {
+        Column(Modifier.fillMaxSize().background(Color.White).safeDrawingPadding()) {
+            Row(Modifier.fillMaxWidth().background(paleBlue).padding(horizontal=12.dp),
+                verticalAlignment=Alignment.CenterVertically) {
+                Text("上题订正副本 · "+sheet.saveLabel,Modifier.weight(1f),color=navy,maxLines=2)
+                if(sheet.status.contains("保存失败"))TextButton(onClick=sheet::retrySave) {Text("重试保存")}
+                Button(onClick=::close,enabled=canClose,shape=curve){
+                    Text(if(owner.link.prompt.isBlank())"返回画布" else "返回本题")
+                }
+            }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=8.dp),
+                verticalAlignment=Alignment.CenterVertically) {
+                Tool("撤销",Glyph.UNDO,enabled=sheet.canUndo,click=sheet::undo)
+                Tool("恢复",Glyph.REDO,enabled=sheet.canRedo,click=sheet::redo)
+                Tool("笔",Glyph.valueOf(sheet.pens.current.type.name),sheet.pens.mode==Mode.WRITE){sheet.tool(Mode.WRITE)}
+                Tool("橡皮",Glyph.ERASER,sheet.pens.mode==Mode.ERASE){sheet.tool(Mode.ERASE)}
+                Tool(if(sheet.gesturesLocked)"解锁手势" else "锁定手势",if(sheet.gesturesLocked)Glyph.LOCK else Glyph.OPEN,
+                    active=sheet.gesturesLocked,click=sheet::toggleGestureLock)
+                if(!sheet.source?.feedback.isNullOrBlank()) TextButton(onClick={explain=!explain}) {
+                    Text(if(explain)"收起讲解" else "查看讲解")
+                }
+                if(sheet.figure!=null)TextButton(onClick=sheet::locateFigure){Text("定位题图")}
+                Text("批注只保存在笔记中",fontSize=13.sp,color=muted)
+            }
+            if(explain)sheet.source?.let { Box(Modifier.padding(horizontal=16.dp,vertical=6.dp)) { QuestionMarkdown(it.feedback,190) } }
+            HorizontalDivider(color=rule)
+            if(sheet.currentNote?.trash==true)Text("这份副本已移入回收站，请恢复后继续。")
+            else AndroidView(factory={sheet},modifier=Modifier.fillMaxWidth().weight(1f))
+        }
     }
 }
 
@@ -706,17 +771,17 @@ private fun Footer(b: InkBoard, reopen:Boolean, open:()->Unit) {
     val study=b.link.prompt.isNotEmpty()
     val text=when{
         failed -> b.status
-        study && !b.link.connected -> "已断线"
-        b.inkPending -> if (study) "待同步" else "保存中"
-        study && b.link.acknowledged==b.stamp && b.status=="已存本机" -> "已同步"
-        study -> "待同步"
-        !(b.status=="已存本机") -> "保存中"
+        b.inkPending || b.status!="已存本机" -> "保存中"
+        study && !b.link.connected -> "本机已存 · 离线"
+        study && b.count==0 -> "已连接 · "+b.link.wireless.access.label.substringAfter(" · ")
+        study && b.link.acknowledged==b.stamp -> "电脑已收稿"
+        study -> "本机已存"
         else -> "已存本机"
     }
     val color=if(failed || study && !b.link.connected)Color(0xff9e473c) else muted
     Row(Modifier.height(48.dp).clickable{b.desk.open(Side.STATUS)}.padding(horizontal=10.dp),
         verticalAlignment=Alignment.CenterVertically) {
-        Box(Modifier.size(7.dp).background(if(text=="已同步")navy else color,CircleShape))
-        Text("  "+text+if(narrow)"" else " · ${b.count} 笔",color=color,fontSize=13.sp,maxLines=1)
+        Box(Modifier.size(7.dp).background(if(text=="电脑已收稿")navy else color,CircleShape))
+        Text("  "+text+if(narrow || b.count==0)"" else " · ${b.count} 笔",color=color,fontSize=13.sp,maxLines=1)
     }
 }
