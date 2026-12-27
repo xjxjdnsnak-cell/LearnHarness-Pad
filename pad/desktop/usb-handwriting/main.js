@@ -6,6 +6,7 @@ import { notebook } from "./notebook.js";
 import { pairing, connectionLabel } from "./pairing.js";
 import { PanelSession } from "./session.js";
 import { DemoShelf } from "./demos.js";
+import { studyWindow } from "./study-window.js";
 
 // Only the learner-facing projection is sent. Never pass the transcript or a tool payload.
 export function identity(target) {
@@ -203,7 +204,7 @@ function questionReader(add,panel,mount) {
   }};
 }
 
-function createPreview(root, stop, changeTransport, read, getContext, choose, beginNotes, configure, markdown) {
+function createPreview(root, stop, changeTransport, read, getContext, choose, beginNotes, configure, markdown, course=false) {
   const doc = root.ownerDocument;
   const add = (tag, parent, text) => {
     const node = doc.createElement(tag);
@@ -364,7 +365,7 @@ function createPreview(root, stop, changeTransport, read, getContext, choose, be
     paired() { mode.hidden = false; },
     connection(info) {
       setup.show(info);
-      mode.hidden=!info.paired;
+      mode.hidden=course || !info.paired;
       mode.textContent="切换到 USB";
     },
     picture(enabled,figure) {
@@ -398,7 +399,8 @@ function createPreview(root, stop, changeTransport, read, getContext, choose, be
         connectedBefore=connected;
       }
       if(route.textContent!==detail)route.textContent=detail;
-      const scopeLabel=detail.includes("仅做题")?"仅做题":detail.includes("含项目笔记")?"含项目笔记":"连接详情";
+      const scopeLabel=course ? (detail.includes("含项目笔记")?"本课与笔记":"独立学习") :
+        detail.includes("仅做题")?"仅做题":detail.includes("含项目笔记")?"含项目笔记":"连接详情";
       if(scope.textContent!==scopeLabel)scope.textContent=scopeLabel;
       connection.title=detail || "连接与配对";
       status.classList.toggle("connected",!!connected);
@@ -508,9 +510,10 @@ export function activate(ctx) {
   }
   const controls = new Map();
   const sessionView = state => current===state && state.session.read(controls.get(state.target));
-  function close(state) {
+  function close(state,manual=false) {
     if (current !== state) return;
     current = undefined;
+    if(manual)state.release?.();
     clearTimeout(state.timer);
     state.controller.abort();
     state.panel?.dispose();
@@ -553,7 +556,8 @@ export function activate(ctx) {
     }
     const sent=state.sent===frame.version;
     state.ui?.picture(true,state.figure);
-    const path=connectionLabel(frame)+(frame.shareNotes===false?" · 仅做题":frame.shareNotes?" · 含项目笔记":"");
+    const path=connectionLabel(frame)+(state.course?" · 独立学习":"")+
+      (frame.shareNotes?" · 含项目笔记":state.course?" · 不同步笔记":frame.shareNotes===false?" · 仅做题":"");
     const receipt=sent ? "已随答案提交" : state.review ? (frame.count?"提交后有新笔迹":"已提交") :
       frame.count ? "电脑已收稿" : "";
     state.ui?.show("平板已连接",state.page,state.preview,
@@ -642,6 +646,15 @@ export function activate(ctx) {
       const view = Date.now() >= state.nextView ? sessionView(state) : undefined;
       if (view?.surface === "session" && view.sessionId === state.sessionId) {
         const snapshot=view.view;
+        if(state.course && !view.fromPanel) {
+          const last=snapshot.transcript?.at(-1);
+          const parts=last?.role==="assistant" ? last.parts : [];
+          const start=parts.findLastIndex(p=>p.type==="step-start");
+          const text=parts.slice(Math.max(0,start)).filter(p=>p.type==="text" && typeof p.text==="string")
+            .map(p=>p.text).join("\n\n");
+          state.courseLive={id:state.sessionId,turn:[last?.id,last?.role,snapshot.busy,snapshot.status,start].join("/"),
+            text:text.slice(-24000)};
+        }
         const candidate=project(snapshot.input);
         // The host may remove the native dock between delivering an answer
         // and its acceptance callback. Don't switch to standby in that gap.
@@ -696,11 +709,11 @@ export function activate(ctx) {
           state.check={...reveal,ticket:crypto.randomUUID()};
         const check=state.check;
         if(doc) {
-          try { ready=await ctx.call("exchange",{op:"standby",owner,usb:state.usb,
+          try { ready=await ctx.call("exchange",{op:"standby",owner,usb:state.usb,course:state.course,
             demo:state.demos.offer(),openCheck:check?.ticket}); } catch {}
           if(current!==state || owner!==state.owner || state.page || state.browsing)return;
           state.demos.receive(ready);
-          if(check && state.check===check && ready?.openCheck===check.ticket) {
+          if(check && state.check===check && (ready?.openCheck===check.ticket || state.course && ready?.ready && !check.practice)) {
             state.check=undefined;
             const live=sessionView(state)?.view;
             const fresh=live?.input?.revealed===false && nextControl(doc,live,{page:{}});
@@ -747,7 +760,7 @@ export function activate(ctx) {
         await ctx.call("exchange",{op:"receipt",owner:state.owner,identity:page.identity,usb,result:retry.result,offline:true});
         if(state.retryReceipt===retry)state.retryReceipt=undefined;
       }
-      const frame = await ctx.call("exchange", {op:"sync", owner:state.owner, identity:page.identity,
+      const frame = await ctx.call("exchange", {op:"sync", owner:state.owner, identity:page.identity,course:state.course,
         prompt:page.prompt,rows:page.rows,figureId:state.figure?.id,known,launch,usb,choices,feedback,writing,demo:state.demos.offer(),
         watch:ctx.onNotification && !usb ? watch : undefined});
       // The host rejects a submit on a scroll-collapsed form. Reopen that
@@ -833,7 +846,7 @@ export function activate(ctx) {
   async function readOriginal(state,id) {
     if (!state.loaded || state.changing || !state.version) throw new Error("请等待本题同步完成");
     const binding = state.binding, before = state.version;
-    const frame = await ctx.call("exchange",{op:"read",owner:state.owner,identity:id,known:"",usb:state.usb,figureId:state.figure?.id});
+    const frame = await ctx.call("exchange",{op:"read",owner:state.owner,identity:id,course:state.course,known:"",usb:state.usb,figureId:state.figure?.id});
     const view = sessionView(state);
     if (state !== current || state.binding !== binding || state.page?.identity !== id ||
         (!state.review && (view?.surface !== "session" || project(view.view.input)?.identity !== id)))
@@ -844,22 +857,23 @@ export function activate(ctx) {
     return frame;
   }
 
-  function open(top) {
+  function open(top,course,usb=false,release,dock) {
     const view = top.readContext();
     if (view?.surface !== "session") return;
     if (current) {
       const same = current.target === top.surfaceTarget;
-      close(current);
+      close(current,true);
       if (same) return;
     }
-    const state = current = {owner:crypto.randomUUID(), watch:crypto.randomUUID(), target:top.surfaceTarget, sessionId:view.sessionId, usb:false,
-      session:new PanelSession(view,identity),binding:0,attempts:new Set(),writing:new WritingBridge(),choices:new ChoiceBridge(),controller:new AbortController(), version:"", sent:"", launch:true, nextView:0, page:project(view.view.input)};
+    if(course && view.sessionId!==course.id)return;
+    const state = current = {owner:crypto.randomUUID(), watch:crypto.randomUUID(), target:top.surfaceTarget, sessionId:view.sessionId, usb,course,release,
+      session:new PanelSession(view,identity),binding:0,attempts:new Set(),writing:new WritingBridge(),choices:new ChoiceBridge(),controller:new AbortController(), version:"", sent:"", launch:!course, nextView:0, page:project(view.view.input)};
     try {
-      state.panel = ctx.ui.openSidePanel(state.target, {
-        title:"平板手写", onClose:() => close(state),
+      const specification={
+        title:"平板手写", onClose:() => close(state,true),
         content(root, signal) {
           state.session.attach(root);
-          const ui = state.ui = createPreview(root,() => close(state),()=>{
+          const ui = state.ui = createPreview(root,() => close(state,true),()=>{
             state.launch=true;
             changeBinding(state);
             ui.reset();
@@ -909,15 +923,19 @@ export function activate(ctx) {
                 ui.connection(result);
               }
               return result;
-            },(slot,text)=>ctx.ui.mountMarkdown(slot,{text},{signal}));
+            },(slot,text)=>ctx.ui.mountMarkdown(slot,{text},{signal}),!!course);
           state.demos=new DemoShelf(root);
-          void ctx.call("exchange",{op:"status"}).then(info=>{state.paired=info?.paired;ui.connection(info||{});}).catch(()=>{});
+          void ctx.call("exchange",{op:"status",usbOnly:course && usb}).then(info=>{state.paired=info?.paired;ui.connection(info||{});}).catch(()=>{});
           return () => {
             ui.dispose();
-            queueMicrotask(() => { if (signal.aborted && state.ui === ui) close(state); });
+            queueMicrotask(() => { if (signal.aborted && state.ui === ui) close(state,true); });
           };
         }
-      },{signal:state.controller.signal});
+      };
+      if(dock) {
+        state.panel=dock;
+        dock.cleanup=specification.content(dock.root,dock.signal);
+      } else state.panel=ctx.ui.openSidePanel(state.target,specification,{signal:state.controller.signal});
       controls.get(state.target)?.button.setAttribute("aria-pressed","true");
       void update(state);
     } catch (error) { close(state); throw error; }
@@ -1007,5 +1025,45 @@ export function activate(ctx) {
       return attach(input,frame.png,frame.roles);
     }
   });
-  return () => { if (current) close(current); unsubscribe?.();resync?.();removeInterceptor(); removeItem(); };
+  // In split-screen the launcher may never have mounted. Ask the host for
+  // the *current* surface and mount there only if the session matches.
+  let pendingDock;
+  const companion=ctx.registerSidePanel?.({
+    id:"tablet-lesson",title:"平板手写",
+    mount(root,view) {
+      const dock=pendingDock;
+      if(!dock || current || view.surface!=="session" || view.sessionId!==dock.course.id) {
+        queueMicrotask(()=>dock?.handle?.dispose());
+        return;
+      }
+      pendingDock=undefined;
+      dock.root=root;
+      dock.signal=view.signal;
+      open({surfaceTarget:view.surfaceTarget,readContext:()=>view},dock.course,dock.usb,dock.release,dock);
+      return ()=>dock.cleanup?.();
+    }
+  });
+  const cancelDock=()=>{const old=pendingDock;pendingDock=undefined;old?.dispose();};
+  const stopWindow=studyWindow(ctx,{
+    busy:()=>!!current && (!current.course || !!(current.browsing || current.intent || current.prepared || current.submitting)),
+    detach:()=>{cancelDock();if(current?.course)close(current);},
+    attach(id,pass,usb,runToken,release) {
+      if(current?.course && current.course.runToken!==runToken)close(current);
+      if(current || pendingDock?.course.runToken===runToken && Date.now()<pendingDock.until)return;
+      cancelDock();
+      const course={pass,id,runToken};
+      for(const {top} of controls.values()) {
+        const view=top.readContext();
+        if(view?.sessionId===id){open(top,course,usb,release);return;}
+      }
+      if(companion) {
+        const dock=pendingDock={course,usb,release,until:Date.now()+2500,dispose(){this.handle?.dispose();}};
+        dock.handle=companion.open();
+      }
+    },
+    live(id) {
+      if(current?.course && current.sessionId===id)return current.courseLive;
+    }
+  });
+  return () => { stopWindow();cancelDock();if (current) close(current);companion?.dispose();unsubscribe?.();resync?.();removeInterceptor(); removeItem(); };
 }

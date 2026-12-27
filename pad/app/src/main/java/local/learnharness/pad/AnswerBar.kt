@@ -45,7 +45,7 @@ internal data class AnswerRows(val choice:Choices,val pending:Int?,val enabled:B
 internal fun PadLink.answerRows():AnswerRows? {
     val choice=answers.choices ?: return null
     val pending=answers.pending
-    val enabled=connected && feedback.current==null && !handIns.waiting && confidence.pending==null &&
+    val enabled=connected && !recall.busy && feedback.current==null && !handIns.waiting && confidence.pending==null &&
         pending==null && !answers.accepted && !answers.uncertain
     return AnswerRows(choice,pending,enabled)
 }

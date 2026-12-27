@@ -19,9 +19,9 @@ private val spaces=Regex("\\s+")
 private val inlineMath=Regex("""\$\$?([^$\n]+?)\$\$?""")
 private val strongText=Regex("""\*\*([^*\n]+?)\*\*""")
 private val smallPower=Regex("""\^([23])(?![0-9])""")
-private val operators=Regex("""\\(times|cdot|leq|geq|neq|pi|theta|alpha|beta|infty)(?![A-Za-z])""")
+private val operators=Regex("""\\(times|cdot|leq|geq|neq|pi|theta|alpha|beta|infty|prime)(?![A-Za-z])""")
 private val symbols=mapOf("times" to "×","cdot" to "·","leq" to "≤","geq" to "≥","neq" to "≠",
-    "pi" to "π","theta" to "θ","alpha" to "α","beta" to "β","infty" to "∞")
+    "pi" to "π","theta" to "θ","alpha" to "α","beta" to "β","infty" to "∞","prime" to "′")
 internal fun noteLabel(text:String):String {
     val plain=strongText.replace(text) { it.groupValues[1] }
     return inlineMath.replace(plain) { match ->

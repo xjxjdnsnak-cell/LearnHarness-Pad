@@ -106,6 +106,13 @@ class Store(context: Context) {
     }
 
     internal class Sheet(val lines: Map<Long,Line>, val source: NoteSource? = null, val figure: QuestionFigure? = null)
+    internal fun readExisting(key:String,done:(Map<Long,Line>?)->Unit)=queue.execute {
+        done(runCatching {
+            require(key.matches(Regex("[0-9a-f]{64}")))
+            if(!app.getDatabasePath("question-$key.db").isFile)emptyMap()
+            else database(key).lines().load().associate {it.id to it.restore()}
+        }.getOrNull())
+    }
     internal fun load(page: String, done: (Result<Sheet>) -> Unit) = queue.execute {
         done(runCatching {
             drain(page)
