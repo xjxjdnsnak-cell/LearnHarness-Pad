@@ -121,7 +121,16 @@ internal fun AnswerDock(b:InkBoard, compact:Boolean=false,fullRows:Boolean=false
     if(link.feedback.current!=null || link.answers.accepted || b.capture!=null || link.quotes.items.isNotEmpty()) return
     var expanded by remember(b.pageId) { mutableStateOf(false) }
     var preview by remember(b.pageId) { mutableStateOf(false) }
-    ConfidenceBar(link.confidence, link.connected && link.answers.pending == null &&
+    if(choices!=null && !link.handIns.waiting)link.recall.hint?.let { pick ->
+        Row(Modifier.fillMaxWidth().padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically) {
+            Text("上次选 ${pick.summary} · 未提交",Modifier.weight(1f),fontSize=14.sp,color=PaperStyle.muted)
+            TextButton(onClick={link.recall.recover(link.answerRows(),link.confidence.value,pick)},
+                enabled=link.answerRows()?.enabled==true) {
+                Text(if(link.recall.busy)"正在恢复…" else "恢复选择")
+            }
+        }
+    }
+    ConfidenceBar(link.confidence, link.connected && !link.recall.busy && link.answers.pending == null &&
         !link.answers.uncertain && !w.pending && !w.uncertain && !link.handIns.waiting,fullRows)
     if(fullRows && choices!=null) {
         Spacer(Modifier.height(14.dp))

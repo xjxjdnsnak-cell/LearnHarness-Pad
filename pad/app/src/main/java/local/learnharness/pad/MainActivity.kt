@@ -105,6 +105,13 @@ private fun StudyWorkspace(board:InkBoard) {
             val tall=study && cfg.screenWidthDp>=540 && cfg.screenHeightDp>cfg.screenWidthDp && cfg.screenHeightDp>=800
             val portraitReading=tall && pane==QuestionPane.FEEDBACK && reply!=null
             val quoting=tall && !previous && (board.capture!=null || link.quotes.items.isNotEmpty())
+            // The open composer is one selection tool across text and paper.
+            // Never draw the learner's second circle into a submitted draft.
+            if(study && !previous && link.supportsMixed && board.capture==null &&
+                link.quotes.items.isNotEmpty() && !link.quotes.preview && !link.quotes.chat.busy &&
+                !board.inkPending) {
+                LaunchedEffect(board.pageId) { board.beginCapture() }
+            }
             val ime=WindowInsets.ime.getBottom(LocalDensity.current)>0
             val paper=link.printed
             var plain by remember(board.pageId,link.prompt) {
@@ -164,6 +171,7 @@ private fun StudyWorkspace(board:InkBoard) {
                     NoteDialogs(board)
                     board.correction?.let { CorrectionSheet(board,it) { pane=QuestionPane.PROMPT } }
                     StartGuide(board)
+                    LearningHub(board)
                 }
                 if(!overlay) StudyPanel(board)
             }
@@ -300,6 +308,8 @@ private fun SessionButton(b:InkBoard) {
             IconLine(Glyph.DOWN,ink,15)
         }
         DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
+            DropdownMenuItem(text={Text(if(b.link.study.current!=null)"本课与学习任务" else "学习任务")},
+                onClick={menu=false;b.link.study.show(if(b.link.study.current!=null) CoursePage.LIVE else CoursePage.HOME)})
             DropdownMenuItem(text={Text("项目笔记")},onClick={menu=false;b.libraryOpen=true})
             if(study) {
                 DropdownMenuItem(text={Text("保存本题")},enabled=b.saveLabel=="已存本机" && b.canRequestSubmit,
@@ -393,6 +403,7 @@ private fun Toolbar(b: InkBoard, correction:Boolean=false) {
         Box {
             Tool("更多工具",Glyph.MORE){overflow=true}
             DropdownMenu(expanded=overflow,onDismissRequest={overflow=false}){
+                if(!correction) DropdownMenuItem(text={Text("学习任务")},onClick={overflow=false;b.link.study.show()})
                 fun open(panel:Panel){overflow=false;b.panel=panel}
                 if(wide && !correction) DropdownMenuItem(text={Text("项目笔记")},onClick={overflow=false;b.libraryOpen=true})
                 DropdownMenuItem(text={Text("调整常用笔")},onClick={open(Panel.PEN)})
@@ -767,7 +778,7 @@ private fun DraftHeader(b:InkBoard, reading:Boolean, showPens:Boolean,toggleTool
             }
         }
         if(b.capture==null) DemoButton(b.link.lesson,!b.inkPending)
-        if(b.capture!=null) Text("圈选中",fontSize=14.sp,color=navy)
+        if(b.capture!=null) Text("圈选中 · 不写入原稿",fontSize=14.sp,color=navy,maxLines=1)
         else if(reading && b.link.quotes.items.isNotEmpty()) {
             TextButton(onClick=b::beginCapture,enabled=!b.link.quotes.chat.busy) {
                 IconLine(Glyph.LASSO,navy,18)
@@ -798,7 +809,7 @@ private fun Footer(b: InkBoard, reopen:Boolean, open:()->Unit) {
         val study=b.link.prompt.isNotEmpty()
         Row(Modifier.fillMaxWidth().heightIn(min=if(wide)60.dp else 48.dp),verticalAlignment=Alignment.CenterVertically) {
             if(reopen) Tool("展开题目",Glyph.PANE,label=wide,click=open)
-            if(!study) TextButton(onClick={b.desk.help=true}) { Text("连接电脑") }
+            if(!study && !b.link.study.trusted) TextButton(onClick={b.desk.help=true}) { Text("连接电脑") }
             SaveIndicator(b,narrow)
             Spacer(Modifier.weight(1f))
             if(!narrow) Text(when {
@@ -811,6 +822,12 @@ private fun Footer(b: InkBoard, reopen:Boolean, open:()->Unit) {
                 else -> ""
             },Modifier.padding(8.dp),fontSize=13.sp,color=muted,maxLines=1)
             Spacer(Modifier.weight(1f))
+            if(!narrow && b.capture==null && b.link.study.trusted) {
+                val live=b.link.study.current!=null
+                TextButton(onClick={b.link.study.show(if(live)CoursePage.LIVE else CoursePage.HOME)}) {
+                    Text(if(live)"主课" else "学习任务")
+                }
+            }
             Tool("圈选追问",Glyph.ASK,label=wide,enabled=b.capture==null,click=b::beginCapture)
             if(!study)ZoomControls(b.camera.scale,b::resetCamera,b::zoomBy)
         }

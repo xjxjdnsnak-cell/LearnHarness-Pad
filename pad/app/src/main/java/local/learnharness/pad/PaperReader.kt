@@ -140,6 +140,8 @@ internal fun QuestionStrip(board: InkBoard, pane: QuestionPane, rail:Boolean, ta
                 DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
                     if(!prior && link.hasFigure) DropdownMenuItem(text={Text("定位题图")},onClick={menu=false;link.locateFigure()})
                     if(board.capture==null) {
+                        if(link.study.trusted)DropdownMenuItem(text={Text("主课与学习任务")},
+                            onClick={menu=false;link.study.show(if(link.study.current!=null)CoursePage.LIVE else CoursePage.HOME)})
                         DropdownMenuItem(text={Text(if(prior)"保存上一题与讲解" else "存为笔记")},
                             enabled=if(prior)board.previous!=null else board.saveLabel=="已存本机",
                             onClick={menu=false;if(prior)board.copyPrevious() else board.copyPaper()})
@@ -195,7 +197,12 @@ internal fun QuestionStrip(board: InkBoard, pane: QuestionPane, rail:Boolean, ta
             if(reading && shown!=null) key(shown.id) {
                 Column(Modifier.fillMaxWidth()) {
                     if(!typing && !compact && paper.stem.isNotBlank()) {
-                        QuestionMarkdown(paper.stem,if(rail)125 else 94,if(prior)null else quotes,reply,style="stem")
+                        val stemLimit=when {
+                            rail -> 185
+                            portrait -> (limit/2).coerceIn(100,195)
+                            else -> 94
+                        }
+                        QuestionMarkdown(paper.stem,stemLimit,if(prior)null else quotes,reply,style="stem")
                     }
                     Row(Modifier.padding(vertical=if(typing)0.dp else 9.dp),
                         verticalAlignment=Alignment.CenterVertically) {
