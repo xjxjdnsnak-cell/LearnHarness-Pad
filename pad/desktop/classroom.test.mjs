@@ -61,6 +61,24 @@ function station(t) {
   return qa;
 }
 
+test("an open examination cannot hide a newly claimed native practice job",async t=>{
+  const q=station(t);
+  await q.grant();
+  const id="exam_"+randomUUID();
+  q.pc.exam={sessions:{epoch:1,entries:()=>[{id,title:"考试",kind:"exam",folder:"leaf",at:1,version:1}]}};
+  q.pc.run={id,token:randomUUID()};
+  q.submit({mode:"practice",expected:id});
+  const next=await q.poll();
+  assert.equal(next.exam,false);
+  assert.equal(next.job.mode,"practice");
+  assert.equal(q.pc.run.id,id);
+  q.sessions.push(session("native",{kind:"practice",messageCount:0}));
+  q.org.placements.native={folderId:"leaf"};q.sync();
+  await q.permit(next.job,"native");
+  await q.done(next.job);
+  assert.equal(q.pc.run.id,"native");
+});
+
 test("pairing alone cannot browse or run a lesson and an invitation expires without reading history",async t=>{
   const q=station(t);
   assert.equal((await q.poll()).enabled,false);

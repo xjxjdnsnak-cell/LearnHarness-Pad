@@ -19,6 +19,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import org.json.JSONObject
+import org.json.JSONArray
 
 private val shade=Color(0xfff2f5fa)
 private val blue=PaperStyle.navy
@@ -214,7 +215,10 @@ private fun FolderField(s:RemoteStudy,filter:Boolean) {
         else->entries.find { it.getString("id")==selected }?.getString("name") ?: "请重新选择项目"
     }
     fun pick(id:String?) {
-        if(filter) {s.folder=id;s.offset=0} else if(s.target!=id){s.pickPoint();s.target=id.orEmpty()}
+        if(filter) {s.folder=id;s.offset=0} else if(s.target!=id){
+            s.pickPoint();s.target=id.orEmpty()
+            if(s.mode=="exam")s.mode="teach"
+        }
         open=false
     }
     Box {
@@ -267,11 +271,13 @@ private fun PointPicker(s:RemoteStudy) {
 @Composable
 private fun NewCourse(b:InkBoard,s:RemoteStudy) {
     FolderField(s,false)
-    PointPicker(s)
-    Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
+    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
         FilterChip(s.mode=="teach",{s.mode="teach"},{Text("教学")})
         FilterChip(s.mode=="practice",{s.mode="practice"},{Text("专项练习")})
+        FilterChip(s.mode=="exam",{s.pickPoint();s.mode="exam"},{Text("考试")})
     }
+    if(s.mode=="exam") { ExamStart(b,s);return }
+    PointPicker(s)
     OutlinedTextField(s.topic,{s.topic=it.take(4000)},modifier=Modifier.fillMaxWidth(),minLines=2,maxLines=5,
         label={Text("知识点、章节或完整的学习要求")},placeholder={Text("例如，明天考高数，帮我复习复合函数求导。")},shape=edge)
     Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -296,6 +302,99 @@ private fun NewCourse(b:InkBoard,s:RemoteStudy) {
         s.send("create",text=sentence+suffix)
     }
     Caption("使用电脑的教学模型和原生学习记录，可能消耗额度。题量由模型按要求安排。")
+}
+
+@Composable
+private fun ExamStart(b:InkBoard,s:RemoteStudy) {
+    val packet=s.data.optJSONObject("papers")?.takeIf { it.optString("folder")==s.target }
+    if(packet==null) {
+        Caption("正在核对资料。若始终没有结果，请确认电脑插件为 0.24 或以上。")
+        return
+    }
+    val sets=packet.entriesOf("sets")
+    if(sets.isEmpty()) {
+        Caption("本项目没有可用的考试资料。请在电脑「设置 → 平板手写 → 考试资料」导入原题，打开本平板的使用权限，再选相同项目。")
+        return
+    }
+    var picked by remember(s.target) { mutableStateOf("") }
+    val set=sets.firstOrNull{it.optString("id")==picked}?:sets.first()
+    val revision=set.getString("revision")
+    Heading("选择考试资料")
+    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        for(item in sets)FilterChip(item===set,{picked=item.getString("id")},{Text(item.getString("name"))})
+    }
+    key(revision) {
+        val docs=set.entriesOf("docs")
+        var selected by remember { mutableStateOf(docs.filter{it.optBoolean("ready")}.map{it.getString("id")}.toSet()) }
+        var confirmed by remember { mutableStateOf(false) }
+        var priority by remember { mutableStateOf("auto") }
+        var level by remember { mutableStateOf("match") }
+        var count by remember { mutableIntStateOf(3) }
+        var goal by remember { mutableStateOf("") }
+        if(docs.isEmpty())Caption("尚未分析试卷或习题。请在电脑添加资料。")
+        val names=mapOf("paper" to "真题","mock" to "模拟卷","teacher" to "教师题","homework" to "课后习题",
+            "scope" to "考纲","book" to "教材")
+        for(doc in docs) {
+            val id=doc.getString("id")
+            val ready=doc.optBoolean("ready")
+            val checked=id in selected
+            val status=when {
+                !ready -> "请在电脑核对识别结果"
+                doc.optBoolean("issues") -> "部分可用"
+                doc.optBoolean("preferred") -> "已分析 · 主要依据"
+                else -> "已分析"
+            }
+            Row(Modifier.fillMaxWidth().clickable(enabled=ready) {
+                selected=if(checked)selected-id else selected+id
+                confirmed=false
+            }.padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically) {
+                Checkbox(checked,null,enabled=ready,modifier=Modifier.padding(end=10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(doc.getString("name"),fontWeight=FontWeight.Medium)
+                    Caption(names[doc.optString("role")].orEmpty()+" · "+status)
+                    if(checked && doc.optString("summary").isNotBlank())Caption(doc.optString("summary"))
+                }
+            }
+        }
+        val using=docs.filter { it.getString("id") in selected }
+        val refs=using.sumOf { it.optInt("n") }
+        val partial=using.any {it.optBoolean("issues")}
+        if(refs==0)Caption("需要至少一道可核对的原题。考纲和教材只用来限定范围与核对答案。")
+        else Caption("共 ${refs} 道可定位原题。只统计所选资料，难度按题目特征估计。")
+        if(partial)Row(Modifier.clickable{confirmed=!confirmed},verticalAlignment=Alignment.CenterVertically) {
+            Checkbox(confirmed,{confirmed=it})
+            Text("有内容未读清，同意只用已核实的部分")
+        }
+        HorizontalDivider(color=PaperStyle.rule)
+        Caption("命题依据")
+        Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            for((p,label) in listOf("auto" to "按资料设置","teacher" to "教师题为主","paper" to "试卷为主"))
+                FilterChip(priority==p,{priority=p},{Text(label)})
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            for((p,label) in listOf("match" to "原题难度","easier" to "略降低","harder" to "略提高"))
+                FilterChip(level==p,{level=p},{Text(label)})
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            for(n in listOf(1,3,5,10,0))FilterChip(count==n,{count=n},{Text(if(n==0)"依卷顺序" else "$n 题")})
+        }
+        if(count==0)Caption("选一份主要试卷，依照可用原题的顺序、题型与已知分值逐题出变式。")
+        OutlinedTextField(goal,{goal=it.take(1200)},modifier=Modifier.fillMaxWidth(),label={Text("章节或特别要求（可选）")},
+            placeholder={Text("例如，先练第二章的综合计算题")},shape=edge,maxLines=4)
+        val suitable=when(priority) {
+            "paper" -> using.any {it.optString("role") in listOf("paper","mock") && it.optInt("n")>0}
+            "teacher" -> using.any {it.optString("role") in listOf("teacher","homework") && it.optInt("n")>0}
+            else -> true
+        }
+        if(!suitable)Caption("所选资料中没有这类题，请更换命题依据。")
+        StudyAction("开始考试练习",s.ready && b.canLeaveLesson && refs>0 && suitable && (!partial || confirmed)) {
+            val exam=JSONObject().put("set",set.getString("id")).put("revision",revision)
+                .put("docs",JSONArray(selected.toList())).put("priority",priority).put("level",level)
+                .put("count",if(count==0)1 else count).put("full",count==0).put("limited",confirmed)
+            s.send("create",text=goal.trim().ifBlank{"按所选资料命题"},exam=exam)
+        }
+        Caption("每次出一题。使用电脑当前教学模型，检查不通过时最多重制一次。记录保存在本机插件，可从课程历史续练。")
+    }
 }
 
 @Composable
@@ -376,6 +475,13 @@ private fun CurrentCourse(b:InkBoard,s:RemoteStudy) {
         return
     }
     Heading(row.optString("title"))
+    val exam=row.optJSONObject("exam")
+    if(exam!=null) {
+        Caption("考试 · ${exam.optInt("n")}/${exam.optInt("total")}    依据  "+exam.optString("material"))
+        if(exam.optString("source").isNotBlank())Caption("本题来源  "+exam.optString("source"))
+        if(exam.optBoolean("canRetry"))StudyAction("重新请求未完成的部分",s.ready && b.canLeaveLesson){s.send("retry")}
+        if(exam.optBoolean("done") && !row.optBoolean("busy"))Caption("本组已完成，可查看记录或继续练同类题。")
+    }
     val text=s.data.optString("text")
     if(s.data.optBoolean("readFailed"))Caption("暂时无法读取讲解，请稍后查看本课记录。")
     else if(text.isNotBlank())QuestionMarkdown(text,220)
@@ -435,6 +541,8 @@ private fun CourseRecord(b:InkBoard,s:RemoteStudy) {
         return
     }
     val prompt=q.getString("prompt")
+    if(q.optString("reference").isNotBlank())Caption("本题来源  "+q.optString("reference"))
+    if(q.optBoolean("helped"))Caption("交卷前看过提示，建议再独立练一道同类题。")
     val answer=q.getString("answer")
     val feedback=q.getString("feedback")
     // The whole record already scrolls. Let a display formula and four

@@ -97,6 +97,33 @@ test("switches invalidate old uploads, stop cancels generation and no missing en
   assert.equal(calls,3);
 });
 
+test("restore only completed pairs on this page, isolate new selection, drop aborted answers",async t=>{
+  const calls=[];
+  const {send,until,poll}=await fixture(t,async function*(r){
+    calls.push(r.context.messages);
+    if(calls.length===1) {
+      yield {type:"text_delta",delta:"不完整回答"};
+      await new Promise(done=>r.signal.addEventListener("abort",done,{once:true}));
+      return;
+    }
+    yield {type:"done",message:{stopReason:"stop",content:[{type:"text",text:"完整解答"}]}};
+  });
+  const thread=Array.from({length:6},(_,i)=>({question:"问题"+i,answer:"回答"+i}));
+  send({page:page.key,thread});
+  await until("streaming");
+  send({stop:true});
+  assert.equal(poll().phase,"stopped");
+  send({id:randomUUID(),question:"换个角度"});
+  await until("done");
+  assert.equal(calls[1].length,13);
+  assert.deepEqual(calls[1].map(m=>m.role),[...Array(6).fill(["user","assistant"]).flat(),"user"]);
+  assert.doesNotMatch(JSON.stringify(calls[1]),/不完整回答/);
+  send({id:randomUUID(),group:randomUUID(),page:"B",thread,context:"其他题目"});
+  await until("done");
+  assert.deepEqual(calls[2].map(m=>m.role),["user"]);
+  assert.doesNotMatch(JSON.stringify(calls[2]),/其他题目|问题0|完整解答/);
+});
+
 test("incomplete or malformed image sets cannot start inference",async t=>{
   let calls=0;
   const {send,poll}=await fixture(t,async function*(){calls++;});
@@ -123,7 +150,10 @@ test("quoted formula and feedback stay ordered, text-only, and scoped to this se
   assert.ok(content.every(c=>c.type==="text"));
   send({id:randomUUID(),kind:"quotes",question:"继续推导"});
   await until("done");
-  assert.match(requests[1].context.messages[0].content.at(-1).text,/答复/);
+  const messages=requests[1].context.messages;
+  assert.deepEqual(messages.map(m=>m.role),["user","assistant","user"]);
+  assert.equal(messages[1].content[0].text,"答复");
+  assert.deepEqual(messages[2].content,[{type:"text",text:"追问：继续推导"}]);
   const invalid=JSON.stringify([{from:"hidden",text:"PRIVATE"}]);
   send({id:randomUUID(),group:randomUUID(),kind:"quotes",chunk:invalid,total:invalid.length});
   assert.equal(poll().phase,"error");
@@ -153,7 +183,7 @@ test("interleaved prompt, two ink crops and feedback keep global numbers across 
   send({kind:"mixed",id:randomUUID(),question:"再问"});
   await until("done");
   assert.deepEqual(calls[1].slice(0,-1),calls[0].slice(0,-1));
-  assert.match(calls[1].at(-1).text,/已解释/);
+  assert.equal(calls[1].at(-1).text,"追问：为什么？");
   const chunk=JSON.stringify({items:items.slice(1),images});
   send({kind:"mixed",group:randomUUID(),id:randomUUID(),total:chunk.length,chunk});
   await until("done");

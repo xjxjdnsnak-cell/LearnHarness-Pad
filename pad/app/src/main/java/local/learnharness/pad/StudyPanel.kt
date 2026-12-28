@@ -226,11 +226,11 @@ internal fun decodePicture(base64:String):RegionImage {
     val desk=b.desk
     val link=b.link
     val page=b.pageId
-    val turns by produceState<List<JSONObject>>(emptyList(),page,desk.revision) {
+    val turns by key(page) { produceState<List<JSONObject>>(emptyList(),page,desk.revision) {
         value=withContext(Dispatchers.IO){desk.readTurns(page)}
-    }
-    var selected by remember { mutableStateOf("") }
-    var follow by remember { mutableStateOf("") }
+    } }
+    var selected by remember(page) { mutableStateOf("") }
+    var follow by remember(page) { mutableStateOf("") }
     val turn=turns.find { it.optString("id")==selected }
     if(turn==null) {
         if(turns.isEmpty()) Text("圈选题干、反馈或笔迹后发送追问，回答会保存在本机。")
@@ -280,7 +280,8 @@ internal fun decodePicture(base64:String):RegionImage {
             b.draft=NoteDraft(note,NoteSource(note.uid,link.prompt,"",null,null))
         }) { Text("加入笔记") }
         OutlinedTextField(follow,{follow=it.take(1000)},label={Text("继续追问")})
-        Button(enabled=follow.isNotBlank() && link.connected && !link.quotes.chat.busy && bundle.isNotBlank(),
-            onClick={link.quotes.chat.again(link,turn.put("bundle",bundle),follow);follow="";selected=""}) {Text("带原引用发送")}
+        Button(enabled=follow.isNotBlank() && link.connected && link.questionKey==page &&
+            link.askToken.isNotBlank() && !link.quotes.chat.busy && bundle.isNotBlank(),
+            onClick={link.quotes.chat.again(link,page,turn.put("bundle",bundle),turns,follow);follow="";selected=""}) {Text("带原引用发送")}
     }
 }

@@ -6,6 +6,11 @@ const { mkdir, readFile, writeFile, rename } = require("node:fs/promises");
 const { Wireless } = require("./wireless.cjs");
 const { Lan } = require("./lan.cjs");
 const { Roam } = require("./roam.cjs");
+const { Tutor } = require("./tutor.cjs");
+const { ExamAI } = require("./exam-ai.cjs");
+const { ExamPapers } = require("./exam-papers.cjs");
+const { ExamSessions } = require("./exam-sessions.cjs");
+const { ExamLink } = require("./exam-link.cjs");
 const { PictureAsk } = require("./ask.cjs");
 const { Notes } = require("./notes.cjs");
 const { IdleNotes } = require("./idle-notes.cjs");
@@ -115,16 +120,11 @@ function activate(ctx) {
   const idle = new IdleNotes(notes);
   const receipts = new Receipts(ctx.dataDirectory);
   let lookup;
-  const ask = new PictureAsk(ctx);
-  // Grading stays in the native session. Never put style instructions into the learner's answer.
-  const removeTeaching = ctx.registerInstructions?.({
-    agents:["teacher","practice","prober"],
-    text:`仅在讲解习题或回应作答时适用。用学生正在使用的语言，直接接着他的思路讲。先说最有帮助的一点，再按需要展开。用具体的式子、条件或图中位置代替抽象评语。
-如果做错了，找出能确认的第一处错误，写清这一步为何不成立、怎样改。做对了，点出决定答案的那一步就好。学生拿不准时，给一个能自己检验的办法。把握度不代表对错。
-区分提交答案、试算和已作废的尝试。证据不足就指出缺哪一步，别虚构学生的想法。学生问局部就解答局部，需要完整推导时再逐步写清。
-不用“问得好”“我们一步步来”开场，不重复题干，不例行夸奖、打分、分栏总结或邀请继续提问。保留课程规定的评测、提问和反馈要求。
-例如看到 $(a+b)^2=a^2+b^2$，可以说“这里漏了两项。把 $(a+b)(a+b)$ 乘开，前后各有一个 $ab$，合起来就是 $2ab$。”`
-  });
+  const tutor=new Tutor(ctx);
+  const ai=new ExamAI(ctx,tutor);
+  const papers=new ExamPapers(ctx,ai);
+  const exams=new ExamSessions(papers,ai);
+  const ask=new PictureAsk(ctx,tutor,(id,identity)=>exams.side(id,classroom.run?.id,identity));
   const pair = ctx.dataDirectory && path.join(ctx.dataDirectory,"wireless.json");
   const paired = pair && existsSync(pair);
   const lan=pair && new Lan(ctx.dataDirectory,ctx.events && (event=>ctx.events.emit("ink",event)));
@@ -192,7 +192,7 @@ function activate(ctx) {
     }
     if (message.course || ["sync","notes","standby","access","learn"].includes(message.op)) {
       message.station=device.id;
-      message.hostVersion="0.23";
+      message.hostVersion="0.24";
     }
     if(message.op==="end" || message.op==="standby")idle.cancel();
     if (message.op==="end" && ask.owner===message.owner) ask.clear();
@@ -290,8 +290,20 @@ function activate(ctx) {
     return {id,connection:ch?.session};
   }
   const classroom=new Classroom(ctx,device,{route:classroomRoute,send:transfer,projectView,reviewBody,
+    exam:new ExamLink(exams,(input,usb)=>transfer({...request(input),course:input.course},usb,input.identity),receipts),
     receipt:(key,id)=>receipts.latest(key,id)});
   const unregister = ctx.handle("exchange", async input => {
+    if (input?.op==="teaching") return tutor.settings(input);
+    if (input?.op==="papers") {
+      const result=papers.settings(input,classroom.state);
+      if(input.action==="publish" || input.action==="remove") {
+        classroom.cached=undefined;
+        if(input.action==="publish" && !input.enabled) {
+          for(const [id,job] of exams.jobs)if(exams.records.get(id)?.config.set===input.set)job.ctrl.abort();
+        }
+      }
+      return result;
+    }
     if (input?.op==="panelReview") {
       // A closed overflow menu has no live view reader. Project only the
       // accepted occurrence's public reply. Never return a saved chat.
@@ -445,7 +457,7 @@ function activate(ctx) {
     queue = next.catch(() => { idle.cancel(); });
     return next;
   });
-  return () => { disposed = true; removeTeaching?.(); ask.clear(); unregister(); return Promise.all([queue,receipts.tail,idle.cancel()]).then(()=>{ir?.stop();lan?.stop();roam?.stop();remote?.close();return disconnect();}); };
+  return () => { disposed = true; papers.job?.abort.abort(); exams.cancel(); tutor.remove?.(); ask.clear(); unregister(); return Promise.all([queue,receipts.tail,idle.cancel(),papers.job?.task,...[...exams.jobs.values()].map(j=>j.task)]).then(()=>{ir?.stop();lan?.stop();roam?.stop();remote?.close();return disconnect();}); };
 }
 
 module.exports = { activate };
