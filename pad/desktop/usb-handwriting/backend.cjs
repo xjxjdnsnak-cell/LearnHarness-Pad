@@ -10,6 +10,10 @@ const { PictureAsk } = require("./ask.cjs");
 const { Notes } = require("./notes.cjs");
 const { IdleNotes } = require("./idle-notes.cjs");
 const { Receipts } = require("./receipts.cjs");
+const { Classroom } = require("./classroom.cjs");
+const { projectView } = require("../../../src/core/view.ts");
+const { reviewBody } = require("./feedback.js");
+const { demoPacket, deferDemoForFigure } = require("./demo-packet.cjs");
 const path = require("node:path");
 const net = require("node:net");
 
@@ -82,7 +86,7 @@ function request(input) {
   return { owner, op, launch: op === "sync" && input.launch === true,
     key: pageKey(identity), known, figureId:input.figureId || "",
     ...(op === "sync" && uuid.test(input.watch) ? {watch:input.watch} : {}),
-    ...(op === "sync" ? { prompt,choices,feedback,writing,...(withRows ? {rows} : {}) } : {}) };
+    ...(op === "sync" ? { prompt,choices,feedback,writing,demo:demoPacket(input.demo),...(withRows ? {rows} : {}) } : {}) };
 }
 
 function exchange(link, message) {
@@ -134,7 +138,7 @@ function activate(ctx) {
     .filter(Boolean).map(dir => path.join(dir,"platform-tools", process.platform === "win32" ? "adb.exe" : "adb"))
     .find(file => path.isAbsolute(file) && existsSync(file)) || "adb";
   const call = async (...args) => (await run(adb,args,{ windowsHide: true, timeout: 5000, maxBuffer: 16384 })).stdout.trim();
-  let link, serial, disposed = false;
+  let link, serial, panelActive, disposed = false;
   let selected;
   async function figure(input) {
     const key=pageKey(input.identity);
@@ -186,9 +190,9 @@ function activate(ctx) {
       // A missing receipt cannot establish that a submission failed.
       message.result=await receipts.latest(message.key,id).catch(()=>undefined);
     }
-    if (["sync","notes","standby","access"].includes(message.op)) {
+    if (message.course || ["sync","notes","standby","access","learn"].includes(message.op)) {
       message.station=device.id;
-      message.hostVersion="0.21";
+      message.hostVersion="0.23";
     }
     if(message.op==="end" || message.op==="standby")idle.cancel();
     if (message.op==="end" && ask.owner===message.owner) ask.clear();
@@ -227,6 +231,7 @@ function activate(ctx) {
         if (disposed) throw new Error(offline);
         if(message.probe && link.pkg!=="local.learnharness.pad")message.op="access";
         if (link.figureId===message.figureId) delete message.figure;
+        deferDemoForFigure(message);
         reply = await exchange(link,message);
         if (message.op==="notes") link.figureId=undefined;
         if (message.op==="sync") link.figureId=reply.error ? undefined : reply.figureId;
@@ -238,7 +243,7 @@ function activate(ctx) {
       }
     }
     if (reply.error) throw new Error(String(reply.error));
-    if (message.op==="notes" || message.op==="standby" || message.op==="access") return reply;
+    if (message.op==="notes" || message.op==="standby" || message.op==="access" || message.op==="learn") return reply;
     if (message.op==="receipt") return {ended:true};
     if (reply.roles) {
       const {draft,final,discarded}=reply.roles;
@@ -264,7 +269,43 @@ function activate(ctx) {
     }
     return reply;
   }
+  // A classroom grant pins exactly one authenticated transport. Never fall
+  // back to a cable or start a public route on a local-only grant.
+  async function classroomRoute(usb) {
+    if(usb) {
+      if(!link)await connect(false);
+      return {id:pageKey("usb/"+link.serial+"/"+link.pkg),connection:link};
+    }
+    const mode=ir?.cfg.enabled ? "iroh" : lan?.config.auto ? "roam" : lan?.config.local ? "lan" : paired ? "wide" : "";
+    const key=mode==="iroh"?ir.cfg.peer:mode==="roam"?roam.near.config.device?.token:
+      mode==="lan"?lan.config.device?.token:mode==="wide"?JSON.parse(readFileSync(pair,"utf8")).key:null;
+    if(!key)throw Error("请先完成无线配对，或选择 USB");
+    const id=pageKey(mode+"/"+key);
+    if(classroom.state && classroom.state.route!==id)throw Error("学习设备已变更，请重新授权");
+    if(mode==="iroh")void ir.start().catch(()=>{});
+    if(mode==="lan")await lan.start();
+    if(mode==="roam")await roam.start();
+    const ch=mode==="iroh"?ir.channel:mode==="lan"?lan.channel:mode==="roam"?
+      (roam.near.channel?.session?roam.near.channel:roam.remote):remote;
+    return {id,connection:ch?.session};
+  }
+  const classroom=new Classroom(ctx,device,{route:classroomRoute,send:transfer,projectView,reviewBody,
+    receipt:(key,id)=>receipts.latest(key,id)});
   const unregister = ctx.handle("exchange", async input => {
+    if (input?.op==="panelReview") {
+      // A closed overflow menu has no live view reader. Project only the
+      // accepted occurrence's public reply. Never return a saved chat.
+      const [session,type,messageId,contentIndex,toolCallId,toolName]=JSON.parse(input.identity);
+      if (!["answer","thinking","plugin-question-answer","plugin-problem-submission"].includes(type) ||
+          typeof session!=="string" || !messageId || !Number.isInteger(contentIndex) || !toolCallId || !toolName) return {};
+      const chat=ctx.learning?.getSession(session);
+      if (!chat || chat.id!==session) return {};
+      const practice=type==="thinking" || type==="plugin-problem-submission";
+      const review={occurrence:{messageId,contentIndex,toolCallId,toolName},practice,
+        problemId:input.problemId,before:new Set(input.before)};
+      const text=reviewBody({transcript:projectView(chat.messages)},review);
+      return text ? {text} : {};
+    }
     // A host acceptance is authoritative even if the viewer has just closed.
     // Journal it before any network wait. The next sync carries the same result.
     let result;
@@ -273,8 +314,29 @@ function activate(ctx) {
       if(input.offline || disposed)return {ended:true};
     }
     const next = queue.then(async () => {
+      if(input?.op==="classroom") {
+        if(input.action==="permit" || input.action==="settle")return classroom.settle(input);
+        const was=classroom.state||classroom.pending;
+        const state=await (input.action==="poll"?classroom.poll(input):classroom.configure(input));
+        if(was && !state.enabled && !panelActive) {
+          if(was.usb){await disconnect();serial=undefined;}
+          else {ir?.stop();lan?.stop();roam?.stop();remote?.close();remote=undefined;}
+        }
+        return state;
+      }
+      if(input?.course) {
+        const {id}=input.course;
+        const usb=input.usb===true;
+        if(usb!==classroom.state?.usb || input.identity && JSON.parse(input.identity)[0]!==id)
+          throw Error("课程不匹配");
+        const route=await classroomRoute(usb);
+        classroom.checkPanel(input.course,route.connection);
+      }
+      if(input?.op==="sync" || input?.op==="standby")panelActive=input.owner;
+      if(input?.op==="end" && input.owner===panelActive)panelActive=undefined;
       if(result) return transfer({...request(input),result},input.usb===true,input.identity);
       if(input?.op==="status") {
+        if(input.usbOnly)return status();
         if(ir?.cfg.enabled) void ir.start().catch(()=>{});
         else if(lan?.config.auto && roam.paired) await roam.start();
         else if(lan?.config.local && lan.config.device) await lan.start();
@@ -354,7 +416,8 @@ function activate(ctx) {
         return status();
       }
       if(input?.op==="standby" && uuid.test(input.owner)) {
-        return transfer({op:"standby",owner:input.owner},input.usb===true);
+        return transfer({op:"standby",owner:input.owner,course:input.course,demo:demoPacket(input.demo),
+          openCheck:uuid.test(input.openCheck)?input.openCheck:undefined},input.usb===true);
       }
       if (["notes","note","library","saveNote","searchNotes"].includes(input?.op)) {
         await idle.cancel();
@@ -375,9 +438,9 @@ function activate(ctx) {
       }
       if(input?.op==="end" && input.panelClosed) {
         try {return await transfer(request(input),input.usb===true,input.identity);}
-          finally {ir?.stop();lan?.stop();roam?.stop();}
+          finally {if(!classroom.enabled || classroom.state?.usb){ir?.stop();lan?.stop();roam?.stop();}}
       }
-      return input?.op==="figure" ? figure(input) : transfer(request(input),input.usb===true,input.identity);
+      return input?.op==="figure" ? figure(input) : transfer({...request(input),...(input.course?{course:input.course}:{})},input.usb===true,input.identity);
     });
     queue = next.catch(() => { idle.cancel(); });
     return next;

@@ -30,7 +30,9 @@ internal class FeedbackState {
     }
 
     fun switchPage() {
-        previous = current?.takeIf { it.text.isNotBlank() }
+        // A submitted check can produce a next question without free-form
+        // teaching text. Keep its ink and answer reachable from the next page.
+        previous = current
         current = null
         cancel()
     }

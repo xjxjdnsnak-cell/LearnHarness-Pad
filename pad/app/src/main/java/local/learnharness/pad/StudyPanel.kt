@@ -39,17 +39,22 @@ internal fun syncSummary(b:InkBoard):String {
 }
 
 private fun connectionHelp(link:PadLink)=when {
+    link.study.online -> "电脑已连接，可在「学习任务」新建或续学。"
+    link.study.trusted -> "等待电脑重连。请保持电脑唤醒，运行 LearnHarness 并启用插件。"
     link.standby -> "已连接 · 电脑尚未准备题目，请在电脑打开可作答的题目。"
     link.connected -> "题目已就绪 · 请保持电脑唤醒、会话和手写侧栏打开。"
     link.prompt.isNotBlank() || link.wireless.paired -> "暂时联系不到做题窗口，可继续书写。请检查网络及电脑是否唤醒、手写侧栏是否打开。"
-    else -> "出门前请在电脑打开题目和手写侧栏，待平板出现题目后保持电脑唤醒。"
+    else -> "仅做题可从电脑打开手写侧栏。要在平板开课，请在电脑「设置 → 平板手写」单独授权。"
 }
 
 @Composable
 internal fun StartGuide(b:InkBoard) {
     val d=b.desk
     val link=b.link
-    if(link.prompt.isNotEmpty()) { LaunchedEffect(Unit) { d.welcome=false; d.help=false }; return }
+    if(link.prompt.isNotEmpty() || (link.standby && (link.lesson.demo!=null || link.lesson.check!=null))) {
+        LaunchedEffect(Unit) { d.welcome=false; d.help=false }
+        return
+    }
     val relay=link.wireless
     if(d.help) {
         AlertDialog(onDismissRequest={d.help=false},title={Text("连接电脑学习")},text={
@@ -65,18 +70,7 @@ internal fun StartGuide(b:InkBoard) {
             }
         },confirmButton={TextButton(onClick={d.help=false}){Text("返回画布")}})
     } else if(d.welcome && !b.libraryOpen && b.draft==null) {
-        var skip by remember { mutableStateOf(false) }
-        fun finish() { d.welcome=false; d.prefs.edit().putBoolean("skip",skip).apply() }
-        AlertDialog(onDismissRequest={finish()},title={Text("开始书写")},text={
-            Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                Button(onClick={finish()},modifier=Modifier.fillMaxWidth().height(52.dp),shape=RoundedCornerShape(10.dp)){Text("自由书写")}
-                OutlinedButton(onClick={finish();d.help=true},modifier=Modifier.fillMaxWidth().height(52.dp),shape=RoundedCornerShape(10.dp)){Text("连接电脑做题")}
-                OutlinedButton(onClick={finish();b.libraryOpen=true},modifier=Modifier.fillMaxWidth().height(52.dp),shape=RoundedCornerShape(10.dp)){Text("项目笔记")}
-                if(d.drafts.isNotEmpty()) Text("有 ${d.drafts.size} 份编辑草稿可在笔记中恢复",color=accent)
-            }
-        },confirmButton={ Row(verticalAlignment=Alignment.CenterVertically) {
-            Checkbox(skip,{skip=it}); Text("下次直接进入画布")
-        } })
+        LaunchedEffect(Unit) { d.welcome=false; if(link.study.page==null)link.study.show() }
     }
 }
 

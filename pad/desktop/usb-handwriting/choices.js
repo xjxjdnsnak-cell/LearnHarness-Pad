@@ -32,10 +32,21 @@ export function choiceLayout(input) {
   return {values,multi:q.mode==="multi-select",quiz:q.kind==="quiz"};
 }
 
+// A scroll collapse keeps the same revealed form, with the host's ordinary
+// "Answer" bar just before it. A teach-check invitation is never such a bar.
+export function foldedAnswer(root) {
+  if (root.dataset.testid!=="question-dock") return;
+  const bar=root.closest(".invisible")?.previousElementSibling;
+  if (!bar?.matches('button[data-testid="question-dock-bar"]') || bar.disabled ||
+      bar.closest('[inert],[hidden],[aria-hidden="true"],.invisible') || !bar.getClientRects().length) return;
+  return bar;
+}
+
 function dock(document,layout) {
   if (!document || !layout) return;
   const docks=[...document.querySelectorAll('[data-testid="question-dock"]')]
-    .filter(node=>!node.closest('[inert],[hidden],[aria-hidden="true"]') && node.getClientRects().length);
+    .filter(node=>!node.closest('[inert],[hidden],[aria-hidden="true"]') &&
+      (node.closest(".invisible") ? foldedAnswer(node) : node.getClientRects().length));
   if (docks.length!==1 || document.querySelector("dialog[open],[aria-modal=true]")) return;
   const root=docks[0];
   // Free-form "Other" belongs to the desktop. Never submit an unseen value.
@@ -55,6 +66,15 @@ function dock(document,layout) {
   return {root,rows,submit,offer:{size:rows.length,multi,selected,ready,...(layout.quiz ? confidenceOffer(root) : {})}};
 }
 
+// If the toolbar went away, re-read the controlled native radio/checkbox
+// state. Never infer a value from the option text or a previous selection.
+export function readSelection(document,layout,expectedRoot) {
+  const live=dock(document,layout);
+  if (!live || live.root!==expectedRoot) return;
+  const dontKnow=!!live.root.querySelector('[data-question-options] button[aria-pressed="true"]');
+  return {values:live.offer.selected.map(i=>layout.values[i]),dontKnow};
+}
+
 export class ChoiceBridge {
   reset() { this.last=undefined; }
 
@@ -69,12 +89,23 @@ export class ChoiceBridge {
     return this.last.ticket;
   }
 
+  get folded() { return !!this.last && !!foldedAnswer(this.last.root); }
+
+  expandForTap(document,page,tap) {
+    if(!this.last || tap.token!==this.last.ticket.token) return;
+    const {root,ticket}=this.last;
+    const bar=foldedAnswer(root);
+    if(!bar || this.offer(document,page)!==ticket) return;
+    bar.click();
+    return true;
+  }
+
   // Consume before clicking. Recheck both the live draft and visible dock after
   // the network await, even when the question has the same title and options.
   apply(document,page,input,tap) {
     if (!this.last || this.last.ticket.token!==tap.token) return;
     const {ticket,root}=this.last;
-    if (this.offer(document,page)!==ticket) return;
+    if (this.offer(document,page)!==ticket || foldedAnswer(root)) return;
     this.reset();
     if (Object.hasOwn(tap,"confidence")) {
       if (tap.index!==undefined) return;

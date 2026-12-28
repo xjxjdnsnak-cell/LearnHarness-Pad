@@ -145,6 +145,7 @@ internal class WirelessLink(private val context: Context,
         wide -> "existing-wide"
         else -> null
     }
+    fun studyRoute(remote:Boolean)=if(remote)"wireless-"+requireNotNull(permissions()) else "usb"
     fun identify(remote:Boolean,station:String,session:String):Boolean {
         val key=if(remote) permissions() else "usb-$station-$session"
         return access.select(key,station,if(remote)"无线" else "USB")

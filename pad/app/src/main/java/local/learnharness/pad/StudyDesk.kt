@@ -91,12 +91,16 @@ internal class StudyDesk(context: Context) {
     private var positions=""
     fun historyText(key:String)=if(key==historyKey) history else ""
     fun historyPositions(key:String)=if(key==historyKey) positions else ""
-    fun loadHistory(key:String) {
-        persist {
+    fun loadHistory(key:String) = readHistory(key) { text,refs ->
+        historyKey=key;history=text;positions=refs
+    }
+    // Looking up an older exercise must not replace the live paper's cache.
+    fun readHistory(key:String,done:(String,String)->Unit) {
+        persist(failure={done("","")}) {
             val turns=readTurns(key)
             val text=turns.joinToString("\n\n") { it.markdown() }
             val refs=turns.map { it.optString("refs") }.filter(String::isNotBlank).joinToString(";")
-            main.post { historyKey=key; history=text; positions=refs }
+            main.post { done(text,refs) }
         }
     }
     companion object { private val writer=Executors.newSingleThreadExecutor() }

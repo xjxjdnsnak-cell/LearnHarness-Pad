@@ -34,8 +34,9 @@ internal fun NoteDraft.forCorrection(turnsEnabled:Boolean,discarded:Boolean):Not
 }
 
 @Composable
-internal fun OriginalPaper(page:OriginalPage,locked:Boolean) {
+internal fun OriginalPaper(page:OriginalPage,locked:Boolean,fit:Boolean=false) {
     var view by remember(page) { mutableStateOf(page.draft.camera ?: Camera()) }
+    var home by remember(page) { mutableStateOf(view) }
     val renderer=remember { CanvasStrokeRenderer.create() }
     val matrix=remember { Matrix() }
     val grid=remember { Paint().apply { color=0xffdee4ee.toInt();strokeWidth=1.5f } }
@@ -44,16 +45,26 @@ internal fun OriginalPaper(page:OriginalPage,locked:Boolean) {
     var center by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal=22.dp),verticalAlignment=Alignment.CenterVertically) {
-            Text(page.printed.title+"草稿",Modifier.weight(1f),fontSize=16.sp)
-            ZoomControls(view.scale,{view=page.draft.camera ?: Camera()}) {
+            val title=if(page.printed.number.isNotBlank())page.printed.title else if(fit)"本题" else "上题"
+            Text(title+"草稿",Modifier.weight(1f),fontSize=16.sp)
+            ZoomControls(view.scale,{view=home}) {
                 view=view.gesture(center.x,center.y,center.x,center.y,it)
             }
         }
         val density=androidx.compose.ui.platform.LocalDensity.current.density
         Canvas(Modifier.fillMaxWidth().weight(1f).onSizeChanged {
             center=androidx.compose.ui.geometry.Offset(it.width/(2*density),it.height/(2*density))
+            if(fit && it.width>0 && it.height>0) {
+                val bounds=page.draft.ink.values.mapNotNull { line->line.bounds }
+                if(bounds.isNotEmpty()) {
+                    home=reviewCamera(it.width/density,it.height/density,
+                        bounds.minOf { box->box.xMin },bounds.minOf { box->box.yMin },
+                        bounds.maxOf { box->box.xMax },bounds.maxOf { box->box.yMax })
+                    view=home
+                }
+            }
         }.clipToBounds().semantics {
-            contentDescription="上一题手写原稿，只读，"+page.draft.ink.size+" 笔"
+            contentDescription=(if(fit)"历史手写原稿" else "上一题手写原稿")+"，只读，"+page.draft.ink.size+" 笔"
         }.pointerInput(page,locked) {
             awaitPointerEventScope {
                 while(true) {

@@ -36,4 +36,14 @@ class FeedbackTest {
         state.reset()
         assertNull(state.previous)
     }
+
+    @Test fun aSubmittedPageWithNoLectureStillHasAReviewEntry() {
+        val accepted = done.copy(text="")
+        state.update(accepted)
+        state.switchPage()
+        assertEquals(accepted,state.previous)
+        assertNull(state.current)
+        state.switchPage()
+        assertNull(state.previous)
+    }
 }

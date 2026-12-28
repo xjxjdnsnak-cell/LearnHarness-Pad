@@ -34,6 +34,9 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
     private var saved = true
     private var page by mutableStateOf(noteKey)
     private val onQuestion get() = page.length == 64
+    // A saved problem can reopen with both its solution and follow-ups above
+    // the canvas. Pin the paper to that reader just as on the original task.
+    private val hasReader get() = onQuestion || page.startsWith("note-")
     private var previousPaper = ""
     internal val notebook get() = store.notebook
     internal val currentNote get() = notebook.items.firstOrNull { it.uid == page }
@@ -158,6 +161,7 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
     private val checkPen=Runnable { flushPen() }
     private var origin: Float? = if (!preview && prefs.contains("top")) prefs.getFloat("top",0f) else null
     private var layoutPage: String? = ""
+    private var anchor:PaperAnchor?=null
     // WebView finishes measuring after the first sync frame. Fit the new
     // figure only until the student first positions the paper or starts ink.
     private var followFigure=false
@@ -167,15 +171,46 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
         val last = origin
         val rotated=orientation!=resources.configuration.orientation
         orientation=resources.configuration.orientation
+        if(rotated || active>=0)anchor=null
         if(followFigure) fitFigure(true)
-        else if (!rotated && last!=null && layoutPage==page && last!=top && active<0)
-            updateCamera(camera.fitReader(last,top,onQuestion))
+        else if (!rotated && last!=null && layoutPage==page && last!=top && active<0) {
+            if(hasReader) {
+                if(anchor==null)anchor=PaperAnchor(camera,last)
+                applyAnchor(top)
+            } else updateCamera(camera.reanchor(last,top))
+        }
         origin = top
         layoutPage = page
     }
 
+    private fun applyAnchor(top:Float) {
+        val ref=anchor ?: return
+        val c=ref.camera
+        val first=if(top>ref.top && top-ref.top<140f)
+            history.visible.values.asSequence().mapNotNull { it.bounds }
+                .filter { it.yMax*c.scale+c.dy>=0f && it.xMax*c.scale+c.dx>=0f &&
+                    it.xMin*c.scale+c.dx<=width/density }.minOfOrNull { it.yMin }
+            else null
+        val next=ref.at(top,first)
+        if(next!=camera)updateCamera(next,layout=true)
+    }
+
     internal fun rememberView(uid: String, c: Camera) {
         prefs.edit().putFloat("usb.$uid.s",c.scale).putFloat("usb.$uid.x",c.dx).putFloat("usb.$uid.y",c.dy).apply()
+    }
+    internal fun readCoursePaper(key:String,prompt:String,answer:String,feedback:String,root:String,done:(OriginalPage?)->Unit) {
+        if(!Regex("[0-9a-f]{64}").matches(key)){done(null);return}
+        val note=Note(title=questionTitle(prompt).ifBlank { "课程回看" },project=notebook.projects.resolve(root).id)
+        val src=NoteSource(note.uid,prompt,feedback,null,null)
+        val saved=Camera(prefs.getFloat("usb.$key.s",1f),prefs.getFloat("usb.$key.x",0f),prefs.getFloat("usb.$key.y",0f))
+        store.readExisting(key) { lines->
+            desk.readHistory(key) { turns,refs->
+                done(lines?.let {
+                    val draft=NoteDraft(note,src,it,saved,answer,turns,refs=refs,origin=key)
+                    OriginalPage(draft,null,paper,PaperQuestion.read(prompt,emptyList()))
+                })
+            }
+        }
     }
     internal var figure by mutableStateOf<QuestionFigure?>(null)
         private set
@@ -358,6 +393,7 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
                         figure = sheet.figure
                     }
                     history = History(lines)
+                    origin?.let { applyAnchor(it) }
                     nextId = (lines.keys.maxOrNull() ?: 0L) + 1
                     count = lines.size
                     roles = RoleCounts().change(Edit(added=lines),Line::role)
@@ -395,9 +431,14 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
         val restored = Camera(prefs.getFloat(viewKey+"s",1f),prefs.getFloat(viewKey+"x",0f),prefs.getFloat(viewKey+"y",0f))
         // A switch can reuse the previous layout without another placement callback.
         val top = origin
+        anchor=null
         if (top != null && prefs.contains(viewKey+"top")) {
             layoutPage = page
-            updateCamera(restored.fitReader(prefs.getFloat(viewKey+"top",top),top,onQuestion))
+            val savedTop=prefs.getFloat(viewKey+"top",top)
+            if(hasReader) {
+                anchor=PaperAnchor(restored,savedTop)
+                applyAnchor(top)
+            } else updateCamera(restored.reanchor(savedTop,top))
         } else {
             layoutPage = null
             updateCamera(restored)
@@ -534,7 +575,8 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
         if (idle()) { followFigure=false; updateCamera(Camera()); math.recenter(); saveCamera() }
     }
     private fun idle() = ready && active < 0 && pending.isEmpty()
-    private fun updateCamera(next: Camera) {
+    private fun updateCamera(next: Camera,layout:Boolean=false) {
+        if(!layout)anchor=null
         resetDrawingCache()
         camera = next
         screen.setScale(density * next.scale, density * next.scale)
@@ -543,9 +585,10 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
     }
     fun saveCamera() {
         if (preview) return
-        val edit = prefs.edit().putFloat(viewKey+"s",camera.scale).putFloat(viewKey+"x",camera.dx)
-            .putFloat(viewKey+"y",camera.dy)
-        origin?.let { edit.putFloat(viewKey+"top",it) }
+        val c=anchor?.camera ?: camera
+        val edit = prefs.edit().putFloat(viewKey+"s",c.scale).putFloat(viewKey+"x",c.dx)
+            .putFloat(viewKey+"y",c.dy)
+        (anchor?.top ?: origin)?.let { edit.putFloat(viewKey+"top",it) }
         edit.apply()
     }
     fun pan(a: Dot, b: Dot, c: Dot, d: Dot) {
@@ -631,6 +674,7 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
 
     private fun begin(e: MotionEvent, i: Int) {
         if (preview) parent?.requestDisallowInterceptTouchEvent(true)
+        anchor=null
         followFigure=false
         if(onQuestion)link.cancelQueuedSubmission()
         gestures.cancel()

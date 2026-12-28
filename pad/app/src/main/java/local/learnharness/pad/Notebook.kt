@@ -114,6 +114,20 @@ internal class Notebook(context: Context, private val queue: ExecutorService) {
             prefs.edit().putString("projects",list.toString()).apply()
         }
     }
+    // Local filing needs a project label, not permission to send the library.
+    // Keep unrelated projects (including ones from an earlier note sync).
+    fun studyProject(row:JSONObject?):String {
+        val id=row?.optString("root").orEmpty()
+        val name=row?.optString("rootName").orEmpty().take(120)
+        if(!id.matches(Regex("[a-zA-Z0-9_-]{1,128}")) || name.isBlank())return ""
+        if(projects.none { it.id==id && it.name==name }) {
+            projects=projects.filterNot { it.id==id }+Project(id,name)
+            val labels=JSONArray()
+            projects.forEach { labels.put(JSONObject().put("id",it.id).put("name",it.name)) }
+            prefs.edit().putString("projects",labels.toString()).apply()
+        }
+        return id
+    }
 
     private fun refresh() {
         val snapshot = dao.list()

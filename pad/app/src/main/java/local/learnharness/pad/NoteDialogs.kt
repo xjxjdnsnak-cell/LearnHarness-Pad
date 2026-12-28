@@ -332,6 +332,8 @@ private fun Library(b: InkBoard) {
                         shape=shape,trailingIcon={if(query.isNotEmpty()) TextButton(onClick={query=""}) { Text("清空") }})
                     if (book.error.isNotEmpty()) Text(book.error,color=Color.Red)
                     Text(when {
+                        b.link.study.trusted && !access.shared ->
+                            "笔记保存在本机 · 同步需单独授权 · ${book.conflicts.size} 项冲突"
                         access.permission!=null && !access.shared ->
                             "仅做题 · 笔记同步已关闭 · ${book.waiting} 篇待同步 · ${book.conflicts.size} 项冲突 · 如需同步，请在「连接电脑」允许项目笔记"
                         linked -> "联动中 · 点击笔记在侧栏查阅 · ${book.waiting} 篇待确认 · ${book.conflicts.size} 项冲突"
