@@ -1,9 +1,9 @@
 * { box-sizing: border-box; }
-html { color: #213331; font: 16px/1.55 sans-serif; -webkit-text-size-adjust: 100%; }
+html { color: #213331; font: 16px/1.7 sans-serif; -webkit-text-size-adjust: 100%; }
 body { margin: 0; padding: 0 0 8px; }
 main { overflow-wrap: anywhere; }
 .source { white-space: pre-wrap; }
-p, ul, ol, pre, blockquote, table, h1, h2, h3, h4, h5, h6 { margin: 0 0 6px; }
+p, ul, ol, pre, blockquote, table, h1, h2, h3, h4, h5, h6 { margin: 0 0 10px; }
 h1, h2 { font-size: 1.22em; }
 h3, h4, h5, h6 { font-size: 1.06em; }
 strong, li::marker, h1, h2, h3 { color: #125f52; font-weight: 700; }
@@ -19,6 +19,12 @@ pre, table, .formula { max-width: 100%; overflow-x: auto; }
 .katex { font-size: 1.1em; overflow-wrap: normal; }
 .katex-display { margin: 0; width: max-content; min-width: 100%; }
 table { display: block; border-collapse: collapse; }
-th, td { border: 1px solid #b6d0c9; padding: .2em .65em; white-space: nowrap; }
+th, td { border: 1px solid #b6d0c9; padding: .35em .7em; white-space: nowrap; }
 th { background: #dfefe8; }
 hr { border: 0; border-top: 1px solid #b6d0c9; }
+
+main > :last-child { margin-bottom: 0; }
+.formula.display { margin: .35em 0; padding: .45em .1em; }
+.formula, pre, table { overscroll-behavior-x: contain; }
+tr:nth-child(even) { background: #f1f6f5; }
+img { max-width: 100%; height: auto; }

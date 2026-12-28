@@ -168,6 +168,8 @@ function createPreview(root, stop, changeTransport, read, getContext, choose, be
     status.textContent = "正在切换…";
   };
   const setup=pairing(add,panel,configure);
+  const row=panel.querySelector(".lh-local-row");
+  row.append(mode);
   const prompt = add("p",panel);
   const pictures = picker(add,panel,getContext,choose);
   pictures.update(false,false);
@@ -302,7 +304,9 @@ function createPreview(root, stop, changeTransport, read, getContext, choose, be
       if (dialog.open) dialog.close();
       clear();
     },
-    show(text, title, png, message, connected = false) {
+    show(text, title, png, message, connected = false, detail = "") {
+      status.title=detail;
+      status.classList.toggle("connected",connected);
       ready = connected && !!png;
       if (!connected) {
         if (dialog.open) dialog.close();
@@ -404,11 +408,11 @@ export function activate(ctx) {
     state.ui?.picture(true,state.figure);
     const path=frame.direct ? frame.direct+(["加密中继","iroh"].includes(frame.direct)?"":" 直连")+(Number.isFinite(frame.rtt) ? " · "+frame.rtt+" ms" : "") :
       frame.wireless ? "无线" : "USB";
-    state.ui?.show(sent ? "已随答案提交" : path + " 已连接 · " + frame.count + " 笔",
+    state.ui?.show(sent ? "已随答案提交" : "已连接 · " + frame.count + " 笔",
       state.page?.prompt,state.preview,!controls.has(state.target) ? "请展开顶部更多菜单刷新题目，或加宽窗口以自动跟随" :
       state.review?.next ? "平板正在显示上题反馈，请在平板点「下一题」继续。" :
       sent ? "本次手写稿已提交。继续书写可更新草稿。" : state.figureError ||
-        (state.figure && !frame.count ? "已同步题图，写下批注后会连同题图一起提交" : ""),true);
+        (state.figure && !frame.count ? "已同步题图，写下批注后会连同题图一起提交" : ""),true,path);
   }
 
   const unsubscribe=ctx.onNotification?.(({topic,data})=>{

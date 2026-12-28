@@ -119,19 +119,22 @@ internal fun QuoteBar(link: PadLink, visible: Boolean, addInk: () -> Unit) {
     val quotes=link.quotes
     val last=quotes.items.lastOrNull()
     if (last==null) {
-        if (visible) Text(quotes.message.ifEmpty { "用笔圈选文字或公式追问 · 手指滚动" },
-            Modifier.padding(vertical=3.dp),color=accent,fontSize=12.sp)
+        if(visible && quotes.message.isNotBlank()) Text(quotes.message,color=accent,fontSize=12.sp)
         return
     }
     BackHandler(enabled=!quotes.preview) { quotes.clear() }
-    Row(Modifier.fillMaxWidth().padding(vertical=4.dp).clip(curved).background(Color(0xffdff1e9))
-        .padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically) {
+    Column(Modifier.fillMaxWidth().padding(vertical=4.dp).clip(curved).background(Color(0xffdff1e9))
+        .padding(horizontal=8.dp)) {
+        Row(verticalAlignment=Alignment.CenterVertically){
         Text("已圈 ${quotes.items.size} 处",color=accent,fontWeight=FontWeight.Bold)
         Text(quotes.message.ifEmpty { "${last.label} · ${last.text}" },Modifier.weight(1f).padding(horizontal=10.dp),
             maxLines=1,overflow=TextOverflow.Ellipsis,color=accent,fontSize=14.sp)
-        TextButton(onClick={ quotes.clear() }) { Text("取消圈选") }
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState())){
+        TextButton(onClick={ quotes.clear() }) { Text("取消") }
         TextButton(onClick=addInk) { Text("加选草稿") }
         Button(onClick={ quotes.preview=true },shape=curved) { Text("预览追问") }
+        }
     }
     if (quotes.preview) QuoteDialog(link)
 }

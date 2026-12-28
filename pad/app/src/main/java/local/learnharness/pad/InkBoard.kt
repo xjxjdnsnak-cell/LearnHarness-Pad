@@ -90,6 +90,7 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
         } } }
     }
     private var awaitingInk by mutableIntStateOf(0)
+    internal val inkPending get() = awaitingInk > 0
     private var drawing by mutableStateOf(false)
     internal val saveLabel get()=when {
         status.contains("失败") -> status
@@ -101,6 +102,7 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
         if (active<0 && pending.isNotEmpty() && isAttachedToWindow) {
             runCatching { wet.flush(100,java.util.concurrent.TimeUnit.MILLISECONDS,false) }
             awaitingInk=pending.size
+            if (pending.isNotEmpty()) dry.invalidate()
         }
     }
     private val checkPen=Runnable { flushPen() }
@@ -170,7 +172,20 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
         gesturesLocked = !gesturesLocked
         prefs.edit().putBoolean("gesturesLocked",gesturesLocked).apply()
     }
+    // Cache only the unchanged prefix as hardware drawing commands, never a scaled bitmap.
+    private val settled = android.graphics.RenderNode("Pad ink").apply { setClipToBounds(false) }
+    private var through=0L
+    private var cachedCount=0
+    private fun resetDrawingCache(){
+        if(cachedCount!=0) settled.discardDisplayList()
+        cachedCount=0
+        through=0
+    }
     private val dry = object : View(context) {
+        override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int) {
+            resetDrawingCache()
+            settled.setPosition(0,0,w,h)
+        }
         override fun onDraw(canvas: Canvas) {
             val lens = if (preview || capture != null) null else math.lens()
             renderPaper(canvas,camera,screen,true)
@@ -187,7 +202,16 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
 
         private fun renderPaper(canvas: Canvas, c: Camera, transform: Matrix, main: Boolean) {
             canvas.drawColor(android.graphics.Color.WHITE)
-            if (paper != Paper.PLAIN) {
+            if (paper == Paper.DOTS) {
+                var step=24f*density*c.scale
+                while(step<10*density) step*=2
+                var y=c.dy*density%step
+                while(y<height){
+                    var x=c.dx*density%step
+                    while(x<width){canvas.drawCircle(x,y,.85f*density,grid);x+=step}
+                    y+=step
+                }
+            } else if (paper != Paper.PLAIN) {
                 val gap = (if (paper == Paper.GRID) 20 else 32) * density * c.scale
                 var y = c.dy * density % gap
                 while (y < height) { canvas.drawLine(0f, y, width.toFloat(), y, grid); y += gap }
@@ -203,7 +227,23 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
             val top = -c.dy / c.scale
             val right = left + width / density / c.scale
             val bottom = top + height / density / c.scale
-            for ((id, line) in history.visible) {
+            val reuse=main && canvas.isHardwareAccelerated && !preview && !showRoles &&
+                !selection.moving && erasing==null && history.visible.size>=96
+            if(reuse && (!settled.hasDisplayList() || history.visible.size-cachedCount>=96)){
+                val recording=settled.beginRecording()
+                try {
+                    for((id,line) in history.visible) {
+                        through=id
+                        val b=line.bounds
+                        if(b!=null && (b.xMax<left || b.yMax<top || b.xMin>right || b.yMin>bottom)) continue
+                        renderer.draw(recording,line.displayStroke,transform)
+                    }
+                    cachedCount=history.visible.size
+                } finally { settled.endRecording() }
+            }
+            if(reuse)canvas.drawRenderNode(settled)
+            val lines=if(reuse) history.after(through) else history.visible
+            for ((id, line) in lines) {
                 val drag = selection.moving && id in selection.items
                 val b = line.bounds
                 if (!drag && b != null && (b.xMax < left || b.yMax < top || b.xMin > right || b.yMin > bottom)) continue
@@ -300,6 +340,7 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
         gestures.cancel()
         if (next.length == 64 && !onQuestion) previousPaper = page
         source = null
+        resetDrawingCache()
         page = next
         showRoles=false
         writingRole = StepRole.DRAFT
@@ -362,11 +403,11 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
         return eraser.edit { nextId++ }
     }
     private fun commit(edit: Edit<Line>?, id: InProgressStrokeId? = null) {
-        if (edit != null) change(history.edit(edit),id)
-        dry.invalidate()
+        if (edit != null) change(history.edit(edit),id) else dry.invalidate()
     }
     private fun change(edit: Edit<Line>?, id: InProgressStrokeId? = null) {
         if (edit == null) return
+        if(cachedCount>0 && (edit.removed.keys.any{it<=through} || edit.added.keys.any{it<=through})) resetDrawingCache()
         count = history.visible.size
         roles = roles.change(edit,Line::role)
         canUndo = history.canUndo
@@ -436,6 +477,7 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
     }
     private fun idle() = ready && active < 0 && pending.isEmpty()
     private fun updateCamera(next: Camera) {
+        resetDrawingCache()
         camera = next
         screen.setScale(density * next.scale, density * next.scale)
         screen.postTranslate(density * next.dx, density * next.dy)
@@ -501,6 +543,7 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
     }
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS || event.actionMasked == MotionEvent.ACTION_BUTTON_RELEASE) {
+            guardPalm(event.eventTime)
             keyEvent(event)
             return true
         }
@@ -512,8 +555,14 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
             else -> super.onResolvePointerIcon(event,pointerIndex)
         }
 
+    private var guardUntil=0L
+    private fun guardPalm(time:Long) {
+        if(time>=guardUntil) gestures.cancel()
+        guardUntil=time+420L
+    }
     override fun onHoverEvent(event: MotionEvent): Boolean {
         if (event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS || event.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER) {
+            guardPalm(event.eventTime)
             keyEvent(event)
             return true
         }
@@ -559,7 +608,7 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
                 inverse.postScale(scale,scale)
                 input = if (pen.smooth > 0 || pen.type == Pen.INK) InputFilter(pen,density) else null
                 val adjusted = input?.map(e,i)
-                val id = wet.startStroke(adjusted ?: e, active, pen.type.brush(pen.argb, pen.width), inverse)
+                val id = wet.startStroke(adjusted ?: e, active, pen.inkBrush, inverse)
                 adjusted?.recycle()
                 pending[id] = pen to writingRole
                 awaitingInk=pending.size
@@ -568,7 +617,9 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
                 predictor = if (e.pointerCount == 1) MotionEventPredictor.newInstance(this) else null
             }
         }
-        dry.invalidate()
+        // Wake the Ink surface even when the rest of the window is idle.
+        // The settled layer is unchanged until the finished-stroke callback.
+        if (mode == Mode.WRITE) wet.invalidate() else dry.invalidate()
     }
 
     private fun diagnostics(e: MotionEvent, i: Int) {
@@ -585,8 +636,8 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
     }
 
     private fun appendInk(e: MotionEvent, i: Int) {
-        val predicted = predictor?.predict()
         val adjusted = input?.map(e,i)
+        val predicted = predictor?.predict()
         val pi = predicted?.findPointerIndex(active) ?: -1
         val future = if (predicted != null && pi >= 0) input?.map(predicted,pi,true) else null
         wet.addToStroke(adjusted ?: e, active, future ?: predicted?.takeIf { pi >= 0 })
@@ -626,6 +677,16 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (!ready) return true
+        val tool=e.getToolType(e.actionIndex)
+        if(tool==MotionEvent.TOOL_TYPE_STYLUS || tool==MotionEvent.TOOL_TYPE_ERASER) {
+            if(e.actionMasked==MotionEvent.ACTION_DOWN || e.actionMasked==MotionEvent.ACTION_POINTER_DOWN) {
+                guardPalm(e.eventTime)
+                requestUnbufferedDispatch(e)
+            }
+            if(e.actionMasked==MotionEvent.ACTION_UP || e.actionMasked==MotionEvent.ACTION_POINTER_UP ||
+                e.actionMasked==MotionEvent.ACTION_CANCEL) guardPalm(e.eventTime)
+        } else if(active<0 && (capture?.pointer ?: -1)<0 && e.eventTime<guardUntil &&
+            e.actionMasked!=MotionEvent.ACTION_CANCEL) return true
         capture?.let { circle(e,it); return true }
         val action = e.actionMasked
         if (action == MotionEvent.ACTION_CANCEL) { cancelInput(); return true }
@@ -678,6 +739,7 @@ class InkBoard(context: Context, private val preview: Boolean = false, owner: In
                     val adjusted = input?.map(e,i)
                     if (onQuestion) link.wireless.live.samples(adjusted ?: e,if (adjusted == null) i else 0,inputCamera,density,true)
                     wet.finishStroke(adjusted ?: e, active)
+                    wet.postInvalidateOnAnimation()
                     removeCallbacks(checkPen)
                     postDelayed(checkPen,600)
                     adjusted?.recycle()

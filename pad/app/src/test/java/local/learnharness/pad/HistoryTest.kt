@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HistoryTest {
+    @Test fun drawingTailKeepsGapsAndUndoOrder() {
+        val h=History(mapOf(2L to "a",7L to "b",12L to "c"))
+        assertEquals(listOf("b","c"),h.after(2).values.toList())
+        h.edit(Edit(removed=mapOf(7L to "b")))
+        assertEquals(listOf("c"),h.after(2).values.toList())
+        h.undo()
+        assertEquals(listOf("b","c"),h.after(2).values.toList())
+        assertTrue(h.after(12).isEmpty())
+    }
+
     @Test fun undoRestoresOrderAndBranches() {
         val h = History(mapOf(1L to "a", 2L to "b"))
         h.edit(Edit(removed = mapOf(1L to "a")))

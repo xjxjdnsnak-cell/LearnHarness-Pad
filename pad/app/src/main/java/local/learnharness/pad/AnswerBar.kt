@@ -104,16 +104,16 @@ internal fun AnswerBar(link: PadLink, saved:Boolean) {
     val green = MaterialTheme.colorScheme.primary
     Row(Modifier.fillMaxWidth().padding(vertical=2.dp), verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-        Text(if (choice.multi) "多选" else "单选",color=green,fontSize=14.sp,fontWeight=FontWeight.Bold)
+        if(choice.multi) Text("多选",color=green,fontSize=13.sp)
         key(link.prompt) {
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(7.dp)) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(3.dp)) {
                 for (i in 0 until choice.size) {
                     val selected = when {
                         pending == null || pending == AnswerControl.SUBMIT -> i in choice.selected
                         !choice.multi -> i == pending
                         else -> (i in choice.selected) xor (i == pending)
                     }
-                    val shape = RoundedCornerShape(if (choice.multi) 12.dp else 24.dp)
+                    val shape = RoundedCornerShape(if (choice.multi) 6.dp else 14.dp)
                     Box(Modifier.size(48.dp).clip(shape)
                         .background(if (selected) green else Color.White)
                         .border(1.dp,if (selected) green else Color(0xffb7d4cb),shape)
@@ -129,7 +129,7 @@ internal fun AnswerBar(link: PadLink, saved:Boolean) {
         if(model.uncertain) TextButton(onClick={model.uncertain=false}) { Text("请核对电脑 · 确认未提交") }
         Button(onClick={ model.tap(choice.token,AnswerControl.SUBMIT) },
             enabled=enabled && saved && choice.ready && choice.selected.isNotEmpty(),
-            modifier=Modifier.height(48.dp),shape=RoundedCornerShape(14.dp)) {
+            contentPadding=PaddingValues(horizontal=12.dp),modifier=Modifier.height(48.dp),shape=RoundedCornerShape(10.dp)) {
             Text(when {
                 model.accepted -> "电脑已接收"
                 !link.connected -> "等待重连"

@@ -27,7 +27,7 @@ enum class Pen(val label: String, val width: Float) {
     }
 }
 
-enum class Paper(val label: String) { PLAIN("白纸"), GRID("方格"), RULED("横线") }
+enum class Paper(val label: String) { PLAIN("白纸"), GRID("方格"), RULED("横线"), DOTS("点阵") }
 
 data class Line(val pen: Pen, val stroke: Stroke, val role: StepRole = StepRole.DRAFT) {
     val bounds = stroke.shape.computeBoundingBox()

@@ -172,7 +172,7 @@ class Drafting(private val board: InkBoard, private val prefs: SharedPreferences
         raw.clear()
         val result = fit
         fit = null
-        surface.invalidate()
+        if(result!=null) surface.invalidate()
         return result
     }
     fun cancel() {
