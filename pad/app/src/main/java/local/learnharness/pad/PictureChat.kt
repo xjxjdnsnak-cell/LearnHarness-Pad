@@ -5,6 +5,7 @@ import android.util.Base64
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
 import org.json.JSONObject
+import org.json.JSONArray
 import java.io.ByteArrayOutputStream
 import java.util.UUID
 
@@ -41,6 +42,8 @@ internal class PictureChat {
     private var started=0L
     private var archived=""
     private var context=""
+    private var trail=emptyList<QuestionPair>()
+    private var restore=false
     private var anchor=""
     private fun archive() {
         if (id.isBlank() || archived==id+phase) return
@@ -48,11 +51,13 @@ internal class PictureChat {
         val target=desk ?: return
         target.record(key,JSONObject().put("id",id).put("time",started).put("kind",kind)
             .put("bundle",bundle).put("phase",phase).put("refs",anchor).put("question",question)
+            .put("page",key).put("parent",trail.lastOrNull()?.id.orEmpty())
             .put("answer",answer).put("error",error).put("context",context))
         if(!busy) target.loadHistory(key)
     }
-    fun again(link:PadLink,turn:JSONObject,prompt:String) {
-        if(busy || !link.connected || link.askToken.isEmpty() || prompt.isBlank()) return
+    fun again(link:PadLink,page:String,turn:JSONObject,turns:List<JSONObject>,prompt:String) {
+        if(busy || !link.connected || link.askToken.isEmpty() || prompt.isBlank() ||
+            page!=link.questionKey || turn.optString("page",page)!=page) return
         reset()
         desk=link.desk
         key=link.questionKey
@@ -61,7 +66,13 @@ internal class PictureChat {
         question=prompt.take(1000)
         kind=turn.getString("kind")
         bundle=turn.getString("bundle")
-        context=(turn.optString("context")+"\n"+turn.markdown()).takeLast(16000)
+        trail=questionTrail(page,turn.getString("id"),turns.map {
+            QuestionPair(it.optString("id"),it.optString("page",page),it.optString("parent"),
+                it.optString("question"),it.optString("answer"),it.optString("phase")=="done",
+                it.optString("context"))
+        })
+        context=trail.firstOrNull()?.legacy.orEmpty().takeLast(16000)
+        restore=true
         token=link.askToken
         id=UUID.randomUUID().toString()
         phase="upload"
@@ -93,6 +104,8 @@ internal class PictureChat {
     fun reset(keepInput: Boolean=false) {
         if (busy) { phase="stopped"; archive() }
         context=""
+        trail=emptyList()
+        restore=false
         job?.cancel()
         group=UUID.randomUUID().toString()
         token=""
@@ -111,6 +124,7 @@ internal class PictureChat {
     fun send(scope: CoroutineScope, source: CaptureSource?, link: PadLink) {
         val offered=link.askToken
         if (busy || input.isBlank() || !link.connected || offered.isEmpty()) return
+        if(key.isNotBlank() && key!=link.questionKey) reset(keepInput=true)
         desk=link.desk
         key=link.questionKey
         started=System.currentTimeMillis()
@@ -123,9 +137,12 @@ internal class PictureChat {
             else -> "images"
         }
         if (kind=="mixed" && !link.supportsMixed) return
-        if (phase=="done" && token==offered)
+        if (phase=="done") {
+            val pair=QuestionPair(id,key,trail.lastOrNull()?.id.orEmpty(),question,answer,true,context)
+            trail=questionTrail(key,id,trail+pair)
             previous=(previous+"\n\n**问** "+question+"\n\n"+answer).takeLast(24000)
-        else if (token!=offered) previous=""
+        }
+        restore=token!=offered
         question=input.trim()
         input=""
         error=""
@@ -204,7 +221,20 @@ internal class PictureChat {
             percent=100*offset/bundle.length
             var end=minOf(offset+CHUNK,bundle.length)
             if (end<bundle.length && bundle[end-1].isHighSurrogate()) end--
-            if(context.isNotBlank()) packet.put("context",context)
+            if(offset==0 && restore && (trail.isNotEmpty() || context.isNotBlank())) {
+                if(offer.optBoolean("dialogue")) {
+                    packet.put("page",key).put("thread",JSONArray().apply {
+                        trail.forEach { put(JSONObject().put("question",it.question).put("answer",it.answer)) }
+                    })
+                    if(context.isNotBlank()) packet.put("context",context)
+                    end=minOf(end,30000)
+                    if(end<bundle.length && bundle[end-1].isHighSurrogate()) end--
+                } else {
+                    packet.put("context",(context+trail.joinToString("\n") {
+                        "\n问：${it.question}\n回答：${it.answer}"
+                    }).takeLast(16000))
+                }
+            }
             packet.put("question",question).put("total",bundle.length).put("offset",offset)
                 .put("chunk",bundle.substring(offset,end))
         } else if (!same || offer.optString("phase")=="upload") return null

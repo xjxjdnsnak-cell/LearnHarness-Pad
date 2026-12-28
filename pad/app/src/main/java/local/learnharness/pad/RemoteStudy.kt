@@ -213,7 +213,7 @@ internal class RemoteStudy(context:Context) {
         if(view==CoursePage.LIBRARY)offset=0
         if(view!=CoursePage.START)browsingPoints=false
     }
-    fun send(kind:String,row:JSONObject?=current,text:String="") {
+    fun send(kind:String,row:JSONObject?=current,text:String="",exam:JSONObject?=null) {
         if(!online || busy || data.optString("nonce").isEmpty())return
         if(kind=="create" || kind=="request") {
             if(!ready || text.isBlank())return
@@ -224,9 +224,11 @@ internal class RemoteStudy(context:Context) {
             .put("expected",current?.optString("id").orEmpty())
             .put("idOfCourse",row?.optString("id")).put("version",row?.optLong("version"))
         if(kind=="create") {
-            prefs.edit().putString("mode",mode).putInt("count",count).putString("folder",target).apply()
+            if((mode=="exam")!=(exam!=null))return
+            if(exam==null)prefs.edit().putString("mode",mode).putInt("count",count).putString("folder",target).apply()
             cmd.put("mode",mode).put("folder",target)
-            point?.takeIf { it.folder==target }?.let { cmd.put("topic",it.key) }
+            if(exam!=null)cmd.put("exam",exam)
+            else point?.takeIf { it.folder==target }?.let { cmd.put("topic",it.key) }
         }
         if(text.isNotBlank())cmd.put("text",text.trim())
         prefs.edit().putString("receipt",id).apply()
@@ -284,6 +286,7 @@ internal class RemoteStudy(context:Context) {
     private fun want()=JSONObject().put("receipt",pending).put("read",page==CoursePage.LIVE)
         .apply { if(verify)put("verify",paper) }
         .put("list",page==CoursePage.LIBRARY).put("newTask",page==CoursePage.START)
+        .apply {if(page==CoursePage.START && mode=="exam")put("examFolder",target)}
         .apply {if(page==CoursePage.START && browsingPoints && target.isNotBlank())
             put("topicFolder",target).put("topicFilter",pointFilter.trim()).put("topicStart",pointStart)}
         .apply {if(page==CoursePage.LIBRARY)put("tag",queryTag).put("query",search.trim().take(80)).put("folder",folder)

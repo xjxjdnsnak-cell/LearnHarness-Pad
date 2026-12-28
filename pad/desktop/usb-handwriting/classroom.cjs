@@ -1,6 +1,7 @@
 const path=require("node:path");
 const fs=require("node:fs");
 const {randomUUID}=require("node:crypto");
+const {examId}=require("./exam-sessions.cjs");
 const {organization,catalog,browse,lessonRecord,projectTopics,hash,validId,plain}=require("./course-index.cjs");
 const uuid=v=>typeof v==="string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v);
 const fail=()=>{throw Error("远程学习权限或当前课程已变化，请重新连接");};
@@ -16,15 +17,16 @@ const resultMessages={
   unknown:"结果还不能确认。请先核对最近学习和本课记录，不会自动重发",
   switched:"电脑已切换页面，请稍后从最近学习进入，未自动重发",
   opened:"已打开本课",started:"电脑已接收学习要求",paused:"已暂停，进度保留在最近学习",
-  ended:"本次练习已结束，仍可从课程记录回看"
+  ended:"本次练习已结束，仍可从课程记录回看",
+  examUnavailable:"资料未核实、已更新或不在授权范围。请重新选择考试资料"
 };
 
 // One elected native window. No study commands are queued on the server. A
 // persisted claim *precedes* both session creation and the paid turn, and a
 // lost acknowledgement never becomes permission to POST again.
 class Classroom {
-  constructor(ctx,device,{route,send,projectView,reviewBody,receipt,clock=Date.now}) {
-    Object.assign(this,{ctx,device,route,send,projectView,reviewBody,receipt,clock});
+  constructor(ctx,device,{route,send,projectView,reviewBody,receipt,clock=Date.now,exam}) {
+    Object.assign(this,{ctx,device,route,send,projectView,reviewBody,receipt,clock,exam});
     if(!ctx.dataDirectory || !ctx.learning)return;
     this.file=path.join(ctx.dataDirectory,"classroom.json");
     try {
@@ -45,6 +47,7 @@ class Classroom {
     this.cached=this.stopped=this.topics=undefined;
   }
   revoke() {
+    if(this.state)this.exam?.sessions.cancel(this.state.id);
     this.reset();
     this.persist();
   }
@@ -55,10 +58,15 @@ class Classroom {
     const org=organization(this.ctx.learning);
     const digest=hash(JSON.stringify(org));
     const now=this.clock();
-    if(!fresh && this.cached?.digest===digest && now<this.cached.until)return this.cached.index;
-    const index=catalog(org,this.ctx.learning.listSessions(),this.state);
+    const reuse=!fresh && this.cached?.digest===digest && now<this.cached.until;
+    const base=reuse?this.cached.base:catalog(org,this.ctx.learning.listSessions(),this.state);
+    const epoch=this.exam?.sessions.epoch;
+    if(reuse && this.cached.epoch===epoch)return this.cached.index;
+    const exams=this.exam?.sessions.entries(this.state,base)||[];
+    const index=exams.length ? {...base,entries:[...base.entries,...exams].sort((a,b)=>b.at-a.at),
+      otherBusy:base.otherBusy || exams.some(e=>e.busy)} : base;
     const delay=index.otherBusy ? 1700 : this.wants?.list || this.wants?.read ? 5000 : 20000;
-    this.cached={index,digest,until:now+delay};
+    this.cached={index,digest,epoch,base,until:reuse?this.cached.until:now+delay};
     return index;
   }
   get enabled(){return !!(this.state || this.pending && this.pending.expires>this.clock());}
@@ -144,6 +152,7 @@ class Classroom {
     return true;
   }
   snapshot(entry) {
+    if(entry.kind==="exam")return this.exam.sessions.snapshot(entry.id);
     if(this.detail?.id===entry.id && this.detail.version===entry.version && !entry.busy)return this.detail;
     const chat=this.ctx.learning.getSession(entry.id);
     if(!chat || chat.id!==entry.id)fail();
@@ -176,6 +185,9 @@ class Classroom {
       data.folders=index.folders.slice(0,650).map(({id,name})=>({id,name}));
       data.moreFolders=index.folders.length>650;
       if(want.list)data.list=browse(index,want);
+      if(this.exam && want.newTask && typeof want.examFolder==="string") {
+        data.papers={folder:want.examFolder,sets:this.exam.sessions.library.available(s,index,want.examFolder)};
+      }
     }
     if(want.newTask && validId(want.topicFolder)) {
       const folder=want.topicFolder;
@@ -202,10 +214,10 @@ class Classroom {
           ...(picked ? {picked}:{})};
       } catch {data.missing=true;}
     }
-    if(active && (want.read || active.busy || !active.pending)) {
+    if(active && (want.read || active.kind!=="exam" && (active.busy || !active.pending))) {
       const text=i.live?.id===active.id ? plain(i.live.text,24000) : "";
       // Never label the previous explanation as the first chunk of a new turn.
-      try {data.text=text || (active.busy ? "" : this.snapshot(active).last);}
+      try {data.text=active.kind==="exam"?this.snapshot(active).last:text || (active.busy ? "" : this.snapshot(active).last);}
       catch {data.text="";data.readFailed=true;}
     }
     return data;
@@ -222,7 +234,7 @@ class Classroom {
     const refuse=state=>{this.remember(cmd.id,state,next);};
     const kind=cmd.kind;
     const fresh=kind==="create", send=fresh || kind==="request";
-    if(!["create","resume","request","pause","end"].includes(kind) ||
+    if(!["create","resume","request","pause","end","retry"].includes(kind) ||
       (cmd.expected||"")!==(this.run?.id||""))return refuse("unavailable");
     const entry=index.entries.find(e=>e.id===cmd.idOfCourse);
     if(fresh) {
@@ -230,8 +242,23 @@ class Classroom {
     } else if(!entry || entry.version!==cmd.version || kind!=="resume" && entry.id!==this.run?.id)return refuse("unavailable");
     if(i.blocked)return refuse("blocked");
     if(index.otherBusy && !(kind==="resume" && entry.busy))return refuse("busy");
-    if(send && !i.model)return refuse("unconfigured");
+    if((send || kind==="retry") && !i.model)return refuse("unconfigured");
     if(send && (typeof cmd.text!=="string" || !cmd.text.trim() || cmd.text.length>4000))return refuse("rejected");
+    if(fresh?cmd.mode==="exam":entry.kind==="exam") {
+      if(!this.exam)return refuse("examUnavailable");
+      this.remember(cmd.id,"unknown",next);
+      try {
+        const sessions=this.exam.sessions;
+        const course=fresh?sessions.create(cmd,s,index):sessions.records.get(entry.id);
+        if(!fresh)sessions.command(course,cmd,s,index);
+        this.stopped=false;
+        this.run=["pause","end"].includes(kind)?undefined:{id:course.id,token:randomUUID()};
+        const state={pause:"paused",end:"ended",resume:"opened"}[kind]||"started";
+        this.remember(cmd.id,state,{last:course.id});
+      } catch {this.remember(cmd.id,"examUnavailable");}
+      return;
+    }
+    if(kind==="retry" || fresh && !["teach","practice",undefined].includes(cmd.mode))return refuse("rejected");
     let topic;
     if(fresh && cmd.topic!=null) {
       try {topic=projectTopics(this.ctx.learning,index,cmd.folder).find(t=>t.key===cmd.topic);}
@@ -273,7 +300,14 @@ class Classroom {
       this.wants=want;
       this.revision=reply.revision;
       const job=reply.cmd && reply.revision===digest && this.claim(reply.cmd,i,this.index());
-      return {...this.info(),job,pass:s.id,run:this.run?.id,runToken:this.run?.token};
+      // The previous exam remains active until the renderer obtains a permit
+      // for a new native session. Its ID must not hide that transition job.
+      const local=!this.job && examId(this.run?.id);
+      if(this.exam?.owner && this.exam.owner!==this.exam.sessions.records.get(this.run?.id)?.owner)
+        await this.exam.end(s.usb);
+      if(local && !i.blocked && !job && !reply.cmd && reply.revision===digest && data.active?.id===this.run.id)
+        await this.exam.sync(this,index,s);
+      return {...this.info(),job,pass:s.id,run:this.run?.id,runToken:this.run?.token,exam:local};
     } catch {
       this.live=this.detail=undefined;
       return {...this.info(),waitingForPad:true};

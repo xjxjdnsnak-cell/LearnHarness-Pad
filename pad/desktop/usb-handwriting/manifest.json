@@ -3,7 +3,7 @@
   "id": "usb-handwriting",
   "name": "平板手写",
   "description": "手写做题、圈选追问与项目笔记。单独授权后可从平板开课、续学与回看。保留 USB、局域网及 iroh 等原有连接方式。",
-  "version": "0.23.0",
+  "version": "0.24.0",
   "minAppVersion": "0.9.2",
   "main": "main.js",
   "backend": "backend.cjs",

@@ -1,5 +1,5 @@
-// Use the trusted host window's same-origin routes. No model credentials,
-// file selectors, remote URLs, shell commands or arbitrary HTTP proxy.
+import {examSettings} from "./exam-settings.js";
+// Only the trusted desktop settings surface can select exam documents.
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const chatPath=id=>"/chat/"+encodeURIComponent(id);
 
@@ -9,7 +9,7 @@ export function draftPresent(doc) {
     .some(el=>!el.closest(".lh-usb-panel") && (el.files?.length || (el.value??el.textContent??"").trim()));
 }
 
-function configuration(root,signal,call,wake) {
+function configuration(root,signal,call,wake,documents) {
   const doc=root.ownerDocument;
   const add=(tag,parent,text="")=>{
     const el=doc.createElement(tag);
@@ -19,6 +19,27 @@ function configuration(root,signal,call,wake) {
   };
   const wrap=add("section",root);
   wrap.className="lh-course-config";
+  const prefs=add("details",wrap);
+  add("summary",prefs,"我的讲解偏好");
+  add("p",prefs,"仅保存在本机。偏好会发给所选教学模型，适用于主课、练习讲评和圈选追问。临时要求可以直接在提问里说。");
+  const input=add("textarea",prefs);
+  input.rows=6; input.maxLength=1800; input.setAttribute("aria-label","讲解偏好");
+  const save=add("button",prefs,"保存偏好"),restore=add("button",prefs,"填入默认值");
+  const hint=add("p",prefs);
+  hint.setAttribute("aria-live","polite");
+  async function preferences(action) {
+    save.disabled=restore.disabled=input.disabled=true;
+    try {
+      const value=await call({op:"teaching",action,text:input.value});
+      input.value=value.text;
+      restore.onclick=()=>{input.value=value.defaults;hint.textContent="保存后生效";};
+      hint.textContent=value.unreadable?"旧设置无法读取，暂用默认值":action==="save"?"已保存。新请求会使用这份偏好。":"";
+    } catch {hint.textContent="无法读取或保存，请检查内容和电脑插件版本。";}
+    finally {save.disabled=restore.disabled=input.disabled=false;}
+  }
+  save.onclick=()=>void preferences("save");
+  void preferences("get");
+  const refreshPapers=examSettings(wrap,signal,call,documents);
   add("h2",wrap,"平板独立学习");
   add("p",wrap,"首次配对后，在这里单独授权。日常让电脑保持唤醒，打开 LearnHarness 并停在首页即可。");
   const status=add("p",wrap);
@@ -50,6 +71,7 @@ function configuration(root,signal,call,wake) {
       let s=await call(request);
       if(request.action!=="settings") {
         wake(s.enabled);
+        if(request.action==="confirm" || request.action==="disable")refreshPapers();
         s=await call({action:"settings"});
       }
       if(signal.aborted)return;
@@ -164,7 +186,7 @@ export function studyWindow(ctx,ui) {
     if(!active){ui.detach();owned=null;}
     schedule(0);
   };
-  const remove=ctx.registerSettings((root,signal)=>configuration(root,signal,call,wake));
+  const remove=ctx.registerSettings((root,signal)=>configuration(root,signal,call,wake,ctx.documents));
   const navigate=id=>{
     if(owned!==id)ui.detach();
     owned=id;
@@ -195,7 +217,10 @@ export function studyWindow(ctx,ui) {
         return;
       }
       const job=s.job;
-      if(job) {
+      if(s.exam) {
+        ui.detach();
+        wait=180;
+      } else if(job) {
         let result="unknown";
         try {
           result=before!==path() ? "switched" : await nativeTurn(job,{safe,navigate,home,path,permit:async created=>{

@@ -168,6 +168,15 @@
 .lh-course-config [role=status] { padding:12px 0; border-block:1px solid color-mix(in srgb,currentColor 18%,transparent); opacity:1; }
 .lh-course-config label { display:flex; gap:10px; align-items:baseline; padding:6px 0; cursor:pointer; }
 .lh-course-config input { accent-color:#476aaa; }
+.lh-course-config details { margin:10px 0; padding-block:10px; border-bottom:1px solid color-mix(in srgb,currentColor 18%,transparent); }
+.lh-course-config summary { font-size:16px; font-weight:600; cursor:pointer; }
+.lh-course-config :is(input[type=text],textarea,select) { width:100%; padding:8px; border:1px solid color-mix(in srgb,currentColor 30%,transparent); border-radius:6px; font:inherit; color:inherit; background:transparent; }
+.lh-course-config option { background:Canvas; color:CanvasText; }
+.lh-exam :is(pre,p) { white-space:pre-wrap; overflow-wrap:anywhere; }
+.lh-exam :is(select,input[type=file]) { display:block; margin:10px 0; max-width:100%; }
+.lh-exam img { max-width:100%; }
+.lh-exam details summary { font-size:14px; overflow-wrap:anywhere; }
+.lh-exam details { padding-left:12px; border-left:2px solid color-mix(in srgb,currentColor 16%,transparent); }
 .lh-course-config button { border:1px solid color-mix(in srgb,currentColor 28%,transparent); padding:8px 15px; margin:12px 12px 0 0; cursor:pointer; border-radius:7px; }
 .lh-course-config button.primary { color:white; background:#36588a; border-color:#47699d; }
 .lh-course-config button:disabled { opacity:.46; cursor:default; }
