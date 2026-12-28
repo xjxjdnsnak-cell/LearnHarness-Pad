@@ -32,9 +32,17 @@ internal fun syncSummary(b:InkBoard):String {
     if(link.prompt.isEmpty()) return if(b.notebook.waiting>0) "${b.notebook.waiting} 篇待同步" else "同步详情"
     return when {
         !link.connected -> "等待重连"
+        b.count==0 -> "本题暂无笔迹"
         link.acknowledged==b.stamp && b.saveLabel=="已存本机" -> "✓ 电脑已收 ${b.count} 笔"
         else -> "手写待同步"
     }
+}
+
+private fun connectionHelp(link:PadLink)=when {
+    link.standby -> "已连接 · 电脑尚未准备题目，请在电脑打开可作答的题目。"
+    link.connected -> "题目已就绪 · 请保持电脑唤醒、会话和手写侧栏打开。"
+    link.prompt.isNotBlank() || link.wireless.paired -> "暂时联系不到做题窗口，可继续书写。请检查网络及电脑是否唤醒、手写侧栏是否打开。"
+    else -> "出门前请在电脑打开题目和手写侧栏，待平板出现题目后保持电脑唤醒。"
 }
 
 @Composable
@@ -46,11 +54,12 @@ internal fun StartGuide(b:InkBoard) {
     if(d.help) {
         AlertDialog(onDismissRequest={d.help=false},title={Text("连接电脑学习")},text={
             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                Text(connectionHelp(link))
+                if(!relay.paired)Text("已接数据线？授权 USB 调试后，在电脑打开题目并点「手写」，不用扫码。",fontSize=14.sp)
                 PairControls(relay)
                 if(!relay.local && !relay.roaming && relay.wide) Text("跨网 · "+if(relay.enabled) relay.status else "已关闭")
                 HorizontalDivider()
-                Text("USB 连接",fontWeight=FontWeight.Bold)
-                Text("连接数据线并授权 USB 调试，在电脑打开题目后点「手写」。",fontSize=14.sp)
+                if(relay.paired)Text("USB 备用 · 连接数据线并授权 USB 调试，在电脑「手写」切到 USB。",fontSize=14.sp)
                 if(relay.paired && !relay.enabled) TextButton(onClick={relay.toggle(true)}){Text("开启无线连接")}
                 Text("保持平板在前台。局域网模式不会自动改用跨网连接。若连不上，请检查两端网络、热点隔离和电脑防火墙。",fontSize=14.sp)
             }
@@ -105,21 +114,21 @@ internal fun StudyPanel(b:InkBoard,modifier:Modifier=Modifier) {
     val l=b.link
     val book=b.notebook
     Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(14.dp)) {
-        if(l.wireless.paired) Text(l.wireless.status+l.wireless.latency.let{if(it>=0)" · $it ms" else ""})
+        if(l.wireless.paired && !(l.connected && l.transport=="USB")) Text(l.wireless.status+l.wireless.latency.let{if(it>=0)" · $it ms" else ""})
         Text("本机 · ${b.saveLabel} · ${b.count} 笔")
-        Text(if(l.connected) l.transport+" · "+syncSummary(b) else "未联动题目 · 可继续书写")
-        Text("提交 · "+when {
-            l.answers.accepted -> "电脑已接收"
-            l.answers.uncertain || l.written.uncertain -> "请在电脑核对提交结果"
-            l.answers.pending!=null || l.written.pending -> "等待电脑确认"
-            else -> "尚未提交"
-        })
+        Text(connectionHelp(l))
+        StudyAccessRow(l.wireless.access)
+        if(l.hostVersion.isNotEmpty())Text("电脑插件 v"+l.hostVersion)
+        if(l.connected)Text(syncSummary(b))
+        Text("提交 · "+l.submissionLabel.ifBlank { "尚未提交" })
         if(l.written.kind.isNotEmpty()) Text("输入 · "+if(l.written.synced && l.connected) "与电脑一致" else "等待同步")
         Text("笔记 · ${book.waiting} 篇待确认 · ${book.conflicts.size} 项冲突")
         if(book.lastSync>0) Text("最近确认 "+SimpleDateFormat("MM-dd HH:mm:ss",Locale.CHINA).format(Date(book.lastSync)))
-        if(book.waiting>0) Text("连接电脑后空闲时同步，也可在电脑打开「手写 → 项目笔记」。")
+        if(book.waiting>0) Text(if(l.wireless.access.shared)"空闲时自动同步，也可在电脑打开「手写 → 项目笔记」。"
+            else "笔记已留在本机。允许项目笔记后才会同步。")
         if(b.desk.error.isNotBlank()) Text(b.desk.error,color=Color.Red)
-        Button(onClick={b.retrySave(); b.desk.retry++}) { Text("立即重试") }
+        if(b.status.contains("失败") || book.waiting>0 && l.wireless.access.shared)
+            Button(onClick={b.retrySave(); b.desk.retry++}) { Text("重试保存与同步") }
         if(book.conflicts.isNotEmpty()) TextButton(onClick={b.libraryOpen=true}) { Text("查看冲突") }
     }
 }
@@ -132,7 +141,7 @@ internal fun StudyPanel(b:InkBoard,modifier:Modifier=Modifier) {
     val valid=label=="已存本机" && b.canSubmit()
     var image by remember(stamp,label) { mutableStateOf<RegionImage?>(null) }
     var error by remember(stamp,label) { mutableStateOf("") }
-    Text("答案 · "+summary.ifBlank { if(b.roles.final>0) "手写解法" else "未填写" },maxLines=4)
+    Text("答案 · "+summary.ifBlank { when { b.roles.final>0 -> "手写解法"; b.roles.draft>0 && link.written.kind=="text" -> "手写稿"; else -> "未填写" } },maxLines=4)
     Text("最终解法 ${b.roles.final} · 草稿 ${b.roles.draft} · 作废 ${b.roles.discarded}",fontSize=14.sp)
     TextButton(onClick=b::flipRoles){ Text(if(b.showRoles) "恢复原色" else "查看分类 · 紫为最终，蓝为草稿，红为作废") }
     DisposableEffect(Unit) { onDispose { if(b.showRoles) b.flipRoles() } }
@@ -159,7 +168,8 @@ internal fun StudyPanel(b:InkBoard,modifier:Modifier=Modifier) {
     val w=link.written
     val allowed=if(c!=null) c.ready && c.selected.isNotEmpty() && link.answers.pending==null && !link.answers.uncertain
         else w.canSubmit(b) && w.kind.isNotEmpty()
-    Button(enabled=valid && link.connected && allowed && !link.answers.accepted && (b.count==0 || image!=null),
+    Button(enabled=valid && link.connected && allowed && !link.handIns.waiting && !link.checking &&
+        link.confidence.pending==null && !link.answers.accepted && (b.count==0 || image!=null),
         onClick={
             if(b.stamp==stamp && b.canSubmit() && summary==link.answerSummary()) {
                 if(c!=null) link.answers.tap(c.token,AnswerControl.SUBMIT) else w.submit(stamp)
@@ -179,7 +189,8 @@ internal fun decodePicture(base64:String):RegionImage {
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableIntStateOf(0) }
     if(note==null) {
-        OutlinedTextField(query,{query=it},label={Text("搜索标题、正文或标签")},singleLine=true)
+        val hits=searchNotes(book,query,false)
+        OutlinedTextField(query,{query=it},label={Text("搜索笔记、题干或讲解")},singleLine=true)
         Row(Modifier.horizontalScroll(rememberScrollState())) {
             listOf("最近","收藏","本项目").forEachIndexed { i,s ->
                 FilterChip(filter==i,{filter=i},{Text(s)})
@@ -187,11 +198,15 @@ internal fun decodePicture(base64:String):RegionImage {
         }
         LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             val notes=book.items.filter { !it.trash && (filter!=1 || it.favorite) && (filter!=2 || it.project==b.link.project) &&
-                it.matches(query,book.projects.resolve(it.project)) }
+                (query.isBlank() || it.uid in hits) }
             if(notes.isEmpty()) item { Text("没有匹配的本机笔记") }
             items(notes,key={it.uid}) { n ->
-                Surface(onClick={d.selected=n.uid},shape=RoundedCornerShape(14.dp),color=Color.White) {
-                    Column(Modifier.fillMaxWidth().padding(12.dp)) { NoteTitle(n,query); Text("${n.count} 笔 · "+n.tags,fontSize=13.sp) }
+                Surface(onClick={d.openedHit=hits[n.uid]?.let { n.uid to it };d.selected=n.uid},shape=RoundedCornerShape(14.dp),color=Color.White) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                        NoteTitle(n,query)
+                        hits[n.uid]?.let { Text(it.description,maxLines=2,fontSize=13.sp) }
+                        Text("${n.count} 笔 · "+n.tags,fontSize=13.sp)
+                    }
                 }
             }
         }
@@ -201,6 +216,7 @@ internal fun decodePicture(base64:String):RegionImage {
         DisposableEffect(note.uid) { onDispose { d.prefs.edit().putInt("scroll."+note.uid,scroll.value).apply() } }
         Column(Modifier.weight(1f).verticalScroll(scroll),verticalArrangement=Arrangement.spacedBy(10.dp)) {
             NoteTitle(note,"")
+            d.openedHit?.takeIf { it.first==note.uid }?.let { Text(it.second.description,color=accent) }
             val src by produceState<NoteSource?>(null,note.uid) { value=withContext(Dispatchers.IO){book.source(note.uid)} }
             if(note.body.isNotEmpty()) QuestionMarkdown(note.body,500)
             src?.let {

@@ -43,16 +43,23 @@ internal class AnswerControl {
     private var sent = false
     private var sentAt = 0L
     var uncertain by mutableStateOf(false)
+    var notSent by mutableStateOf(false)
+        private set
 
     fun reset() {
         choices = null
         accepted = false
         uncertain=false
+        notSent=false
         clearTap()
     }
 
+    fun cancelQueued() {
+        if(!sent && pending==SUBMIT) { notSent=true; clearTap() }
+    }
+
     fun cancel() {
-        if(sent && pending==SUBMIT) uncertain=true
+        if(pending==SUBMIT) { if(sent) uncertain=true else notSent=true }
         clearTap()
         choices = choices?.copy(ready = false)
     }
@@ -68,19 +75,21 @@ internal class AnswerControl {
         if (index == SUBMIT) {
             if (!current.ready || current.selected.isEmpty()) return
         } else if (index !in 0 until current.size) return
+        notSent=false
         pending = index
     }
 
     fun confirm() {
         accepted = true
         uncertain=false
+        notSent=false
         clearTap()
     }
 
     // Never retry a click. A new ticket supersedes both queued and in-flight taps.
     fun sync(next: Choices?, paperReady: Boolean, now:Long=System.nanoTime()): Int? {
         if (next != choices || (sent && now-sentAt>=8_000_000_000L)) {
-            if(sent && pending==SUBMIT) uncertain=true
+            if(pending==SUBMIT) { if(sent) uncertain=true else notSent=true }
             clearTap()
             choices = next
         }
@@ -96,11 +105,11 @@ internal class AnswerControl {
 }
 
 @Composable
-internal fun AnswerBar(link: PadLink, saved:Boolean) {
+internal fun AnswerBar(link: PadLink, canRequest:Boolean) {
     val model = link.answers
     val choice = model.choices ?: return
     val pending = model.pending
-    val enabled = link.connected && link.confidence.pending == null && pending == null && !model.accepted && !model.uncertain
+    val enabled = link.connected && !link.handIns.waiting && link.confidence.pending == null && pending == null && !model.accepted && !model.uncertain
     val navy = MaterialTheme.colorScheme.primary
     Row(Modifier.fillMaxWidth().padding(vertical=2.dp), verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -126,13 +135,16 @@ internal fun AnswerBar(link: PadLink, saved:Boolean) {
                 }
             }
         }
-        if(model.uncertain) TextButton(onClick={model.uncertain=false}) { Text("请核对电脑 · 确认未提交") }
+        if(model.uncertain && !link.handIns.supported) TextButton(onClick={model.uncertain=false}) { Text("请核对电脑 · 确认未提交") }
         Button(onClick={ model.tap(choice.token,AnswerControl.SUBMIT) },
-            enabled=enabled && saved && choice.ready && choice.selected.isNotEmpty(),
+            enabled=enabled && canRequest && choice.ready && choice.selected.isNotEmpty(),
             contentPadding=PaddingValues(horizontal=12.dp),modifier=Modifier.height(48.dp),shape=RoundedCornerShape(10.dp)) {
             Text(when {
                 model.accepted -> "电脑已接收"
+                model.uncertain && link.handIns.inFlight && link.connected -> "提交中…"
+                model.uncertain -> "待确认"
                 !link.connected -> "等待重连"
+                (link.handIns.refused || model.notSent) && pending==null -> "重新提交"
                 pending == AnswerControl.SUBMIT -> "提交中…"
                 pending != null -> "同步中…"
                 else -> "提交"

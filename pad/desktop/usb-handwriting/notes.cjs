@@ -1,4 +1,5 @@
 const path = require("node:path");
+const {label}=require("./note-label.cjs");
 const {randomUUID} = require("node:crypto");
 const {readFile,writeFile,readdir,rename,mkdir} = require("node:fs/promises");
 
@@ -36,10 +37,32 @@ function fields({title,body="",tags,project,favorite,trash}) {
   return {title,body,tags,project,favorite,trash};
 }
 
+function snippet(note,project,source,terms) {
+  const fields=[["标题",note.title],["标签",note.tags],["项目",project],
+    ["正文",source.body],["题干",source.prompt],["讲解",source.feedback]];
+  let result,score=-1;
+  for(const term of terms) {
+    const entry=fields.find(([,field])=>field?.toLowerCase().includes(term));
+    if(!entry)return;
+    const [field,raw]=entry;
+    const weight=["讲解","题干","正文"].includes(field)?term.length:0;
+    if(weight>score) {
+      score=weight;
+      const pretty=label(raw);
+      const text=pretty.toLowerCase().includes(term)?pretty:raw;
+      const at=text.toLowerCase().indexOf(term);
+      const from=Math.max(0,at-26),to=Math.min(text.length,at+term.length+54);
+      result={field,excerpt:(from?"…":"")+text.slice(from,to).replace(/\s+/g," ").trim()+(to<text.length?"…":"")};
+    }
+  }
+  return result;
+}
+
 class Notes {
   constructor(ctx) {
     this.ctx=ctx;
     this.cache=new Map();
+    this.searchText=new Map();
     this.next="";
     this.until=0;
   }
@@ -74,6 +97,23 @@ class Notes {
     if(note.uid!==uid) throw Error("笔记编号不匹配");
     return note;
   }
+  remember(note) {
+    const {uid,body,prompt,feedback}=note;
+    this.cache.set(uid,summary(note));
+    this.searchText.set(uid,{body,prompt,feedback});
+  }
+  search({query,trash},projects) {
+    const terms=String(query||"").trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if(!terms.length)return [];
+    const names=new Map(projects.map(p=>[p.id,p.name]));
+    const hits=[];
+    for(const note of this.cache.values()) {
+      if(note.trash!==!!trash)continue;
+      const match=snippet(note,names.get(note.project)||"未分类",this.searchText.get(note.uid),terms);
+      if(match)hits.push({uid:note.uid,...match});
+    }
+    return hits;
+  }
   async init() {
     if(this.loaded) return;
     this.dir=path.join(this.ctx.dataDirectory,"notebook");
@@ -81,7 +121,7 @@ class Notes {
     for(const name of await readdir(this.dir)) {
       if(!name.endsWith(".json") || !validId.test(name.slice(0,-5))) continue;
       const note=await this.read(name.slice(0,-5));
-      this.cache.set(note.uid,summary(note));
+      this.remember(note);
     }
     this.loaded=true;
   }
@@ -91,7 +131,7 @@ class Notes {
     const file=this.file(note.uid);
     await writeFile(file+".tmp",JSON.stringify(note),"utf8");
     await rename(file+".tmp",file);
-    this.cache.set(note.uid,summary(note));
+    this.remember(note);
   }
   async save(input) {
     const old=input.uid==null ? null : await this.read(input.uid);
@@ -112,17 +152,19 @@ class Notes {
   async run(input,send) {
     await this.init();
     if(input.op==="note") return this.read(input.uid);
-    const {projects=[]}=await this.folders(null,true);
+    const {projects=[],project}=await this.folders(input.identity,true);
+    if(input.op==="searchNotes")return this.search(input,projects);
     const saved=input.op==="saveNote" ? await this.save(input) : undefined;
-    let pending,connection;
+    let pending,connection,resume;
     if(input.op==="notes") {
       const dirty=[...this.cache.values()].find(n=>n.dirty);
       const local=dirty && await this.read(dirty.uid);
       const push=local && {uid:local.uid,token:local.version,fields:fields(local),base:local.outbox.base};
       const pick=dirty?.uid||this.next;
       const confirm=this.confirm;
-      const reply=await send({op:"notes",schema:2,owner:input.owner,projects,pick,push,launch:!!input.launch,
+      const reply=await send({op:"notes",schema:2,owner:input.owner,projects,project,pick,push,launch:!!input.launch,
         ...(confirm ? {confirm}:{}),...(input.background ? {background:true}:{})});
+      if(reply.resume===true)resume=true;
       if(reply.direct) connection={direct:reply.direct,rtt:reply.rtt};
       this.confirm=undefined;
       if(!Array.isArray(reply.index) || reply.index.some(n=>!validId.test(n.uid)||!version.test(n.version)))
@@ -155,7 +197,7 @@ class Notes {
       pending=missing.length+[...this.cache.values()].filter(row=>row.dirty).length;
     }
     const all=[...this.cache.values()].sort((a,b)=>b.modified-a.modified);
-    return {projects,notes:all.filter(n=>!n.trash),trash:all.filter(n=>n.trash && n.title),pending,saved,...connection};
+    return {projects,notes:all.filter(n=>!n.trash),trash:all.filter(n=>n.trash && n.title),pending,saved,...(resume ? {resume}:{}),...connection};
   }
 }
 module.exports={Notes,projectList};

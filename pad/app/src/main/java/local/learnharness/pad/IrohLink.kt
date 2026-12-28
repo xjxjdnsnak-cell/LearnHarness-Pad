@@ -55,12 +55,14 @@ internal class IrohLink(private val context:Context,
         private set
     var latency by mutableIntStateOf(-1)
         private set
-    fun scan(raw:String){
+    val permissionId get()=stored?.optString("permissions")?.ifBlank { "existing-iroh" }
+    fun scan(raw:String,permissionId:String){
         require(raw.length<=4096 && raw.startsWith("LHI1:"))
         val obj=JSONObject(raw.substring(5))
         require(obj.getString("token").matches(Regex("[a-f0-9]{64}")))
         EndpointTicket.fromString(obj.getString("ticket"))
         invite=JSONObject().put("ticket",obj.getString("ticket")).put("token",obj.getString("token"))
+            .put("permissions",permissionId)
             .put("key",android.util.Base64.encodeToString(SecretKey.generate().toBytes(),2))
             .put("code",(100000+SecureRandom().nextInt(900000)).toString())
     }

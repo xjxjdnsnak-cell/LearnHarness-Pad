@@ -45,6 +45,30 @@ class AnswerControlTest {
     private val a = AnswerControl()
     private val host = Choices("first",4,true,setOf(1),true)
 
+    @Test fun lastStrokeWaitsForLocalSaveButNeverForReconnect() {
+        val a=AnswerControl()
+        a.sync(host,true)
+        a.tap(host.token,-1)
+        a.tap(host.token,-1)
+        assertNull(a.sync(host,false))
+        assertEquals(-1,a.sync(host,true))
+        assertNull(a.sync(host,true))
+        a.cancelQueued()
+        a.cancel()
+        assertTrue(a.uncertain)
+        assertFalse(a.notSent)
+        a.reset()
+        a.sync(host,true)
+        a.tap(host.token,-1)
+        a.cancel()
+        assertTrue(a.notSent)
+        assertNull(a.sync(host,true))
+        a.tap(host.token,-1)
+        a.cancelQueued()
+        assertTrue(a.notSent)
+        assertNull(a.sync(host,true))
+    }
+
     @Test fun emitsOnceAndWaitsForDesktop() {
         a.sync(host,true)
         a.tap("first",2)

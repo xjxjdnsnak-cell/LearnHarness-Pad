@@ -70,7 +70,7 @@ internal fun Note.fieldsJson()=JSONObject().put("title",title).put("body",body).
 
 internal fun NoteDraft.encode():JSONObject {
     val out=JSONObject().put("uid",note.uid).put("base",note.fieldsJson()).put("ink",ink.packLines())
-        .put("answer",answer).put("turns",turns)
+        .put("answer",answer).put("turns",turns).put("refs",refs).put("origin",origin)
     source?.let {
         out.put("prompt",it.prompt).put("feedback",it.feedback).put("figureId",it.imageId)
             .put("figure",it.image?.b64())
@@ -88,5 +88,5 @@ internal fun decodeDraft(data:JSONObject):NoteDraft {
         data.optString("figureId").ifEmpty { null },data.bytes("figure")) else null
     val view=data.optJSONArray("camera")?.let { Camera(it.getDouble(0).toFloat(),it.getDouble(1).toFloat(),it.getDouble(2).toFloat()) }
     return NoteDraft(if(blank) n.copy(title="") else n,src,data.getJSONArray("ink").unpackLines(),view,
-        data.optString("answer"),data.optString("turns"),data.getJSONObject("editor"))
+        data.optString("answer"),data.optString("turns"),data.getJSONObject("editor"),data.optString("refs"),data.optString("origin"))
 }

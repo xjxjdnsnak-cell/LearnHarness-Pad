@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.view.MotionEvent
+import android.view.View
 import android.text.TextUtils
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -19,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import java.io.ByteArrayInputStream
@@ -172,15 +174,23 @@ private class QuestionView(context: Context) : WebView(context) {
 
 @Composable
 internal fun QuestionMarkdown(prompt: String, maxHeight: Int = 150, quotes: ReaderQuotes? = null,
-                              feedback: Feedback? = null, from: String = "prompt") {
-    val size = Modifier.fillMaxWidth().heightIn(min = 36.dp, max = maxHeight.dp)
+                              feedback: Feedback? = null, from: String = "prompt", visible:Boolean=true) {
+    // A hidden prompt keeps its layout width and DOM. Do not shrink the WebView
+    // to zero: that would reset scrollLeft in formulas, tables and code blocks.
+    val size = Modifier.layout { child,constraints ->
+        val box=child.measure(constraints)
+        layout(box.width,if(visible)box.height else constraints.minHeight) {
+            if(visible)box.placeRelative(0,0)
+        }
+    }.fillMaxWidth().heightIn(min = 36.dp, max = maxHeight.dp)
     if (WebView.getCurrentWebViewPackage() == null) {
         Text(prompt,size.verticalScroll(rememberScrollState()))
         return
     }
     AndroidView(factory = { QuestionView(it) }, modifier = size,
         onRelease = { it.destroy() }, update = {
-            it.selection=quotes
+            it.visibility=if(visible)View.VISIBLE else View.INVISIBLE
+            it.selection=quotes.takeIf { visible }
             it.feedback=feedback
             it.from=from
             it.showQuestion(prompt)

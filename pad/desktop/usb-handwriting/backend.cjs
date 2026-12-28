@@ -8,11 +8,13 @@ const { Lan } = require("./lan.cjs");
 const { Roam } = require("./roam.cjs");
 const { PictureAsk } = require("./ask.cjs");
 const { Notes } = require("./notes.cjs");
+const { IdleNotes } = require("./idle-notes.cjs");
+const { Receipts } = require("./receipts.cjs");
 const path = require("node:path");
 const net = require("node:net");
 
 const run = promisify(execFile);
-const pkg = "local.learnharness.pad";
+const { StudyDevice, noteGrant } = require("./study-device.cjs");
 const offline = "请用 USB 连接已授权的平板，并在前台打开 Learn Harness Pad";
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 
@@ -68,7 +70,9 @@ function request(input) {
     if (!uuid.test(id) || !uuid.test(revision) || !["waiting","streaming","done","error","advancing"].includes(phase) ||
         (next!==undefined && !uuid.test(next)) || (text!==undefined && (typeof text!=="string" || text.length>48000)))
       throw new Error("反馈格式无效");
-    feedback={id,revision,phase,next,text};
+    const selected=input.feedback.selected;
+    feedback={id,revision,phase,next,text,...(next && input.feedback.practice===true ? {practice:true}:{}),
+      ...(typeof selected==="string" && /^[A-Z](?:、[A-Z]){0,25}$/.test(selected) ? {selected}:{})};
   }
   return { owner, op, launch: op === "sync" && input.launch === true,
     key: pageKey(identity), known, figureId:input.figureId || "",
@@ -97,7 +101,11 @@ function exchange(link, message) {
 }
 
 function activate(ctx) {
+  const device = new StudyDevice(ctx.dataDirectory);
   const notes = new Notes(ctx);
+  const idle = new IdleNotes(notes);
+  const receipts = new Receipts(ctx.dataDirectory);
+  let lookup;
   const ask = new PictureAsk(ctx);
   // Grading stays in the native session. Never put style instructions into the learner's answer.
   const removeTeaching = ctx.registerInstructions?.({
@@ -113,7 +121,7 @@ function activate(ctx) {
   const lan=pair && new Lan(ctx.dataDirectory,ctx.events && (event=>ctx.events.emit("ink",event)));
   const roam=pair && new Roam(ctx.dataDirectory,ctx.events && (event=>ctx.events.emit("ink",event)));
   const ir=pair && new (require("./iroh.cjs").IrohHost)(ctx.dataDirectory,ctx.events && (event=>ctx.events.emit("ink",event)));
-  const status=()=>({...lan?.status(),...roam?.status(),auto:!!lan?.config.auto,
+  const status=()=>({...device.info,...lan?.status(),...roam?.status(),auto:!!lan?.config.auto,
     paired:!!(paired || lan?.config.local || lan?.config.auto),wide:!!paired,...ir?.status()});
   let remote;
   const adb = [process.env.ANDROID_HOME, process.env.ANDROID_SDK_ROOT,
@@ -149,20 +157,35 @@ function activate(ctx) {
     if (old) await call("-s",old.serial,"forward","--remove","tcp:"+old.port).catch(() => {});
   }
   async function connect(launch) {
-    const device = await call("-d","get-serialno");
-    if (!device || device === "unknown" || (serial && serial !== device)) throw new Error(offline);
+    const target = await call("-d","get-serialno");
+    if (!target || target === "unknown" || (serial && serial !== target)) throw new Error(offline);
+    const pkg=await device.target(async id=>{
+      const installed=await call("-s",target,"shell","pm","list","packages",id);
+      return installed.split(/\s+/).includes("package:"+id);
+    });
     // Only a user-initiated opening may bring the app forward. Never steal focus on a retry.
-    if (launch) await call("-s",device,"shell","am","start","-W","-n",pkg+"/.MainActivity");
-    const ticket = await call("-s",device,"shell","run-as",pkg,"cat","files/pad-link");
+    if (launch) await call("-s",target,"shell","am","start","-W","-n",pkg+"/local.learnharness.pad.MainActivity");
+    const ticket = await call("-s",target,"shell","run-as",pkg,"cat","files/pad-link");
     if (!uuid.test(ticket) || disposed) throw new Error(offline);
-    const port = Number(await call("-s",device,"forward","tcp:0","localabstract:lhpad-"+ticket));
+    const port = Number(await call("-s",target,"forward","tcp:0","localabstract:lhpad-"+ticket));
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(offline);
-    serial = device;
-    link = { serial, port, ticket };
+    serial = target;
+    link = { serial, port, ticket, pkg };
   }
   async function transfer(message,usb,identity) {
     if (disposed) throw new Error("联动已退出");
-    if (message.op==="sync") Object.assign(message,await notes.folders(identity));
+    if (message.op==="sync") {
+      idle.before(message,usb);
+      message.handIn=true;
+      const id=lookup?.key===message.key && lookup.owner===message.owner ? lookup.id : undefined;
+      // A missing receipt cannot establish that a submission failed.
+      message.result=await receipts.latest(message.key,id).catch(()=>undefined);
+    }
+    if (["sync","notes","standby","access"].includes(message.op)) {
+      message.station=device.id;
+      message.hostVersion="0.20";
+    }
+    if(message.op==="end" || message.op==="standby")idle.cancel();
     if (message.op==="end" && ask.owner===message.owner) ask.clear();
     const offer=ask.offer(message);
     if (offer) message.ask=offer;
@@ -197,6 +220,7 @@ function activate(ctx) {
       try {
         if (!link) await connect(message.launch);
         if (disposed) throw new Error(offline);
+        if(message.probe && link.pkg!=="local.learnharness.pad")message.op="access";
         if (link.figureId===message.figureId) delete message.figure;
         reply = await exchange(link,message);
         if (message.op==="notes") link.figureId=undefined;
@@ -209,7 +233,7 @@ function activate(ctx) {
       }
     }
     if (reply.error) throw new Error(String(reply.error));
-    if (message.op==="notes") return reply;
+    if (message.op==="notes" || message.op==="standby" || message.op==="access") return reply;
     if (message.op==="receipt") return {ended:true};
     if (reply.roles) {
       const {draft,final,discarded}=reply.roles;
@@ -228,10 +252,23 @@ function activate(ctx) {
       reply.askBusy=ask.receive(reply.ask,identity,message.prompt);
       delete reply.ask;
     }
+    if(message.op==="sync" && !disposed) {
+      lookup=uuid.test(reply.checkId) ? {owner:message.owner,key:message.key,id:reply.checkId} : undefined;
+      delete reply.checkId;
+      idle.after(message,reply,identity);
+    }
     return reply;
   }
-  const unregister = ctx.handle("exchange", input => {
+  const unregister = ctx.handle("exchange", async input => {
+    // A host acceptance is authoritative even if the viewer has just closed.
+    // Journal it before any network wait. The next sync carries the same result.
+    let result;
+    if(input?.op==="receipt" && input.result) {
+      result=await receipts.record(pageKey(input.identity),input.result);
+      if(input.offline || disposed)return {ended:true};
+    }
     const next = queue.then(async () => {
+      if(result) return transfer({...request(input),result},input.usb===true,input.identity);
       if(input?.op==="status") {
         if(ir?.cfg.enabled) void ir.start().catch(()=>{});
         else if(lan?.config.auto && roam.paired) await roam.start();
@@ -239,7 +276,12 @@ function activate(ctx) {
         return status();
       }
       if(input?.op==="lan" && lan) {
+        if(input.action!=="poll")idle.cancel();
         switch(input.action) {
+          case "usbApp":
+            device.choose(input.value);
+            await disconnect();
+            break;
           case "irohInvite": {
             lan.cancel();roam.cancel();
             const qr=await ir.invite();
@@ -306,8 +348,24 @@ function activate(ctx) {
         }
         return status();
       }
-      if (["notes","note","library","saveNote"].includes(input?.op)) {
-        if (input.op==="notes" && !uuid.test(input.owner)) throw Error("笔记连接无效");
+      if(input?.op==="standby" && uuid.test(input.owner)) {
+        return transfer({op:"standby",owner:input.owner},input.usb===true);
+      }
+      if (["notes","note","library","saveNote","searchNotes"].includes(input?.op)) {
+        await idle.cancel();
+        if(input.op==="notes") {
+          if(!uuid.test(input.owner))throw Error("笔记连接无效");
+          const usb=input.usb===true;
+          const cable=usb || !paired && !lan?.config.local && !lan?.config.auto && !ir?.cfg.enabled;
+          const restricted=!cable && (ir?.cfg.enabled ? ir.cfg.requireAccess : lan?.config.auto ?
+            roam.near.config.requireAccess : lan?.config.local && lan.config.requireAccess);
+          // Old clients treat "notes" as a request for the entire index. New
+          // pairings must never send that request until permission is known.
+          const probe=await transfer({op:restricted?"access":"notes",probe:true,owner:input.owner,launch:!!input.launch},usb);
+          const legacy=cable ? link?.pkg==="local.learnharness.pad" : !restricted;
+          if(!noteGrant(probe,legacy))
+            throw Error("仅做题 · 如需同步，请在平板「连接电脑」允许项目笔记");
+        }
         return notes.run(input,message=>transfer(message,input.usb===true));
       }
       if(input?.op==="end" && input.panelClosed) {
@@ -316,10 +374,10 @@ function activate(ctx) {
       }
       return input?.op==="figure" ? figure(input) : transfer(request(input),input.usb===true,input.identity);
     });
-    queue = next.catch(() => {});
+    queue = next.catch(() => { idle.cancel(); });
     return next;
   });
-  return () => { disposed = true; removeTeaching?.(); ask.clear(); unregister(); return queue.then(()=>{ir?.stop();lan?.stop();roam?.stop();remote?.close();return disconnect();}); };
+  return () => { disposed = true; removeTeaching?.(); ask.clear(); unregister(); return Promise.all([queue,receipts.tail,idle.cancel()]).then(()=>{ir?.stop();lan?.stop();roam?.stop();remote?.close();return disconnect();}); };
 }
 
 module.exports = { activate };

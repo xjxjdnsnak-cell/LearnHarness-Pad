@@ -25,9 +25,18 @@ function replyParts(view,review) {
   }
 }
 
-export function startReview(page,context) {
+export function selectedLetters(page,input) {
+  const values=page.layout?.values;
+  const answer=input?.type==="answer" && input.answer;
+  if(!values || !answer || answer.dontKnow || answer.other || !answer.values?.length)return;
+  const picked=answer.values.map(v=>values.indexOf(v));
+  if(picked.some(i=>i<0 || i>25))return;
+  return picked.sort((a,b)=>a-b).map(i=>String.fromCharCode(65+i)).join("、");
+}
+
+export function startReview(page,context,input) {
   const practice=!!context.problem;
-  return {page,practice,occurrence:(context.question||context.problem).occurrence,
+  return {page,practice,selected:selectedLetters(page,input),occurrence:(context.question||context.problem).occurrence,
     problemId:context.problem?.problemId,
     before:practice ? new Set(context.messages.map(m=>m.id)) : undefined,
     id:crypto.randomUUID(),text:"",phase:"waiting"};
@@ -64,5 +73,7 @@ export function feedbackPacket(review) {
     review.revision=crypto.randomUUID();
   }
   return {id,phase,revision:review.revision,...(ticket ? {next:ticket} : {}),
+    ...(review.selected ? {selected:review.selected} : {}),
+    ...(ticket && review.action?.practice ? {practice:true} : {}),
     ...(review.ack===review.revision ? {} : {text})};
 }

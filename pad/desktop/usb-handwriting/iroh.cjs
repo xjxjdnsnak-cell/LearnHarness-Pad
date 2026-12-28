@@ -95,7 +95,7 @@ class IrohHost {
   confirm(code){
     const p=this.pending;
     if(!p || p.code!==code || !this.invitation || this.invitation.expires<=Date.now())throw Error("iroh 配对已失效");
-    this.save({...this.cfg,enabled:true,peer:p.peer});
+    this.save({...this.cfg,enabled:true,peer:p.peer,requireAccess:true});
     this.pending=null;
     this.cancel();
     this.attach(p.cid,p.label);

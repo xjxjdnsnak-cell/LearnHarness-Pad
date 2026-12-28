@@ -27,13 +27,15 @@ internal class WrittenAnswer(private val prefs:SharedPreferences) {
     var ready by mutableStateOf(false)
     var pending by mutableStateOf(false)
     var uncertain by mutableStateOf(false)
+    var notSent by mutableStateOf(false)
+        private set
     private var token=""
     private var submitVersion=""
     private var sentAt=0L
     val conflict get()=remote!=base && text!=remote
     val synced get()=text==remote
-    fun canSubmit(b:InkBoard)=ready && !pending && !uncertain && synced &&
-        (text.isNotBlank() || (if(kind=="thinking") b.count>0 else b.roles.final>0))
+    fun canSubmit(b:InkBoard)=ready && !pending && !uncertain && !b.link.checking && !b.link.handIns.waiting && synced &&
+        (text.isNotBlank() || (if(kind=="thinking") b.count>0 else b.roles.final>0 || b.roles.draft>0))
     private fun save() {
         prefs.edit().putString("answer.$key",JSONObject().put("text",text).put("base",base).toString()).apply()
     }
@@ -52,19 +54,26 @@ internal class WrittenAnswer(private val prefs:SharedPreferences) {
     }
     fun reset() {
         key=""; kind=""; text=""; base=""; remote=""; token=""; sent=null
-        pending=false; ready=false; uncertain=false
+        pending=false; ready=false; uncertain=false; notSent=false
     }
-    fun submit(version:String) {
-        if(ready && synced && !pending) { submitVersion=version; pending=true; uncertain=false }
+    fun submit(version:String,finishingStroke:Boolean=false) {
+        if(ready && synced && !pending && !uncertain) {
+            submitVersion=if(finishingStroke)"finishing" else version
+            pending=true
+            notSent=false
+        }
+    }
+    fun cancelQueued() {
+        if(pending && submitVersion.isNotEmpty()) { pending=false; notSent=true; submitVersion="" }
     }
     fun lost() {
         ready=false
         if(pending && submitVersion.isEmpty()) uncertain=true
-        else pending=false
+        else if(pending) { pending=false; notSent=true }
         submitVersion=""
     }
-    fun confirm() { pending=false; uncertain=false; ready=false }
-    fun sync(page:String,offer:JSONObject?,version:String,canSend:Boolean):JSONObject? {
+    fun confirm() { pending=false; uncertain=false; ready=false; notSent=false }
+    fun sync(page:String,offer:JSONObject?,version:String,canSend:Boolean,hasInk:Boolean):JSONObject? {
         if(offer==null) { lost(); if(!uncertain) kind=""; return null }
         val incoming=offer.getString("text")
         if(key!=page) {
@@ -89,8 +98,9 @@ internal class WrittenAnswer(private val prefs:SharedPreferences) {
         val result=JSONObject().put("token",token).put("text",text)
         if(pending) {
             if(submitVersion.isEmpty()) return null
-            if(!ready || !synced || submitVersion!=version) { pending=false; return null }
             if(!canSend) return null
+            if(!ready || !synced || (submitVersion!="finishing" && submitVersion!=version) ||
+                (text.isBlank() && !hasInk)) { cancelQueued(); return null }
             submitVersion=""
             sentAt=SystemClock.elapsedRealtime()
             return result.put("submit",true).put("version",version)
@@ -102,24 +112,13 @@ internal class WrittenAnswer(private val prefs:SharedPreferences) {
 }
 
 @Composable
-internal fun AnswerDock(b:InkBoard, reviewingPrevious:Boolean, compact:Boolean=false, returnToQuestion:()->Unit) {
+internal fun AnswerDock(b:InkBoard, compact:Boolean=false) {
     val link=b.link
     val w=link.written
     val choices=link.answers.choices
     if(link.feedback.current!=null || link.answers.accepted || b.capture!=null) return
     var expanded by remember(b.pageId) { mutableStateOf(false) }
     var preview by remember(b.pageId) { mutableStateOf(false) }
-    if (reviewingPrevious) {
-        Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically) {
-            Text("正在回看上一题 · 画布仍属于本题",Modifier.weight(1f),fontSize=14.sp)
-            Button(onClick={
-                expanded=w.kind.isNotEmpty()
-                preview=false
-                returnToQuestion()
-            }) { Text("返回本题作答") }
-        }
-        return
-    }
     ConfidenceBar(link.confidence, link.connected && link.answers.pending == null &&
         !link.answers.uncertain && !w.pending && !w.uncertain)
     if(w.conflict) {
@@ -142,20 +141,23 @@ internal fun AnswerDock(b:InkBoard, reviewingPrevious:Boolean, compact:Boolean=f
     Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
         if(!compact) TextButton(onClick={b.desk.open(Side.PREVIEW)}) { Text("预览稿") }
         when {
-            choices!=null -> Box(Modifier.weight(1f)) { AnswerBar(link,b.saveLabel=="已存本机") }
+            choices!=null -> Box(Modifier.weight(1f)) { AnswerBar(link,b.canRequestSubmit) }
             w.kind.isNotEmpty() -> {
                 TextButton(onClick={expanded=!expanded},modifier=Modifier.weight(1f)) {
                     Text((if(expanded) "收起输入" else if(w.kind=="thinking") "填写思考" else "填写答案")+
                         "  "+w.text.take(45)+(if(!w.synced) " · 待同步" else ""),maxLines=1)
                 }
-                if(w.uncertain) TextButton(onClick=w::confirm) { Text("已在电脑核对未提交") }
-                Button(onClick={w.submit(b.stamp)},enabled=link.connected && link.confidence.pending == null && w.canSubmit(b) && b.saveLabel=="已存本机") {
+                if(w.uncertain && !link.handIns.supported) TextButton(onClick=w::confirm) { Text("已在电脑核对未提交") }
+                Button(onClick={w.submit(b.stamp,b.inkPending)},enabled=link.connected && link.confidence.pending == null && w.canSubmit(b) && b.canRequestSubmit) {
                     Text(when {
+                        w.uncertain && link.handIns.inFlight && link.connected -> "提交中…"
                         w.uncertain -> "结果待核对"
                         w.pending -> "正在确认提交结果"
                         !link.connected -> "等待重连"
+                        w.notSent || link.handIns.refused -> "重新提交"
                         w.kind=="thinking" -> "提交思考"
-                        w.text.isBlank() && b.roles.final==0 -> "填写答案或标记最终解法"
+                        w.text.isBlank() && b.roles.final==0 && b.roles.draft==0 -> "填写答案或手写"
+                        w.text.isBlank() && b.roles.final==0 -> "提交手写稿"
                         w.text.isBlank() && b.roles.final>0 -> "提交手写答卷"
                         else -> "提交答案"
                     })

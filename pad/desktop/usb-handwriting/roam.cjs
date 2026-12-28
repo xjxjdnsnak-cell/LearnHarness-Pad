@@ -74,7 +74,7 @@ class Roam {
     const nearby={...this.near.endpoint(),device};
     const grant={nonce:claim.nonce,key:sessionKey,room,nearby};
     const signal={url,token:"d-"+room,key:sessionKey,ca:this.ca};
-    this.near.save({...this.near.config,local:true,device,signal});
+    this.near.save({...this.near.config,local:true,device,signal,requireAccess:true});
     this.localUntil=Date.now()+2100;
     this.near.channel?.close();
     this.remote?.close();

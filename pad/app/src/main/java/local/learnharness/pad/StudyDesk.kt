@@ -19,6 +19,8 @@ internal class StudyDesk(context: Context) {
     private val main=Handler(Looper.getMainLooper())
     var side by mutableStateOf<Side?>(null)
     var selected by mutableStateOf("")
+    var practiceUid=""
+    var openedHit by mutableStateOf<Pair<String,NoteHit>?>(null)
     var help by mutableStateOf(false)
     var welcome by mutableStateOf(!prefs.getBoolean("skip",false))
     var width by mutableFloatStateOf(.32f)
@@ -86,11 +88,15 @@ internal class StudyDesk(context: Context) {
         .sortedBy { it.optLong("time") }
     var history by mutableStateOf("")
     var historyKey by mutableStateOf("")
+    private var positions=""
     fun historyText(key:String)=if(key==historyKey) history else ""
+    fun historyPositions(key:String)=if(key==historyKey) positions else ""
     fun loadHistory(key:String) {
         persist {
-            val text=readTurns(key).joinToString("\n\n") { it.markdown() }
-            main.post { historyKey=key; history=text }
+            val turns=readTurns(key)
+            val text=turns.joinToString("\n\n") { it.markdown() }
+            val refs=turns.map { it.optString("refs") }.filter(String::isNotBlank).joinToString(";")
+            main.post { historyKey=key; history=text; positions=refs }
         }
     }
     companion object { private val writer=Executors.newSingleThreadExecutor() }

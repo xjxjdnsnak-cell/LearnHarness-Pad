@@ -76,6 +76,7 @@
 .lh-book nav button:is(:hover,[aria-pressed=true]) small { color:#e2ebfa; }
 .lh-book article { padding:22px; background:white; border-radius:14px; overflow-wrap:anywhere; }
 .lh-book article h2 { font-size:22px; margin:0 0 6px; }
+.lh-book article :is(strong,b,h1,h2,h3,h4) { color:inherit; }
 .lh-book article pre { white-space:pre-wrap; font:inherit; }
 .lh-book article button { display:block; margin:18px 0 10px; }
 .lh-book article footer { display:flex; align-items:center; gap:10px; opacity:1; }

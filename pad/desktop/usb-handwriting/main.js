@@ -3,7 +3,7 @@ import { choiceLayout, ChoiceBridge } from "./choices.js";
 import { startReview, updateReview, feedbackPacket } from "./feedback.js";
 import { WritingBridge } from "./writing.js";
 import { notebook } from "./notebook.js";
-import { pairing } from "./pairing.js";
+import { pairing, connectionLabel } from "./pairing.js";
 
 // Only the learner-facing projection is sent. Never pass the transcript or a tool payload.
 export function identity(target) {
@@ -164,7 +164,7 @@ function createPreview(root, stop, changeTransport, read, getContext, choose, be
   mode.type = "button";
   mode.hidden = true;
   mode.onclick = () => {
-    mode.textContent = changeTransport() ? "切换到直连" : "切换到 USB";
+    mode.textContent = changeTransport() ? "切换到无线" : "切换到 USB";
     status.textContent = "正在切换…";
   };
   const setup=pairing(add,panel,configure);
@@ -272,7 +272,7 @@ function createPreview(root, stop, changeTransport, read, getContext, choose, be
   };
   const note = add("footer",panel,"提交时附到「你的思考」。退出联动后只提交电脑上的内容。");
   const disposeNotes=notebook(add,panel,header,()=>beginNotes(!mode.hidden,usb=>{
-    mode.textContent=usb?"切换到直连":"切换到 USB";
+    mode.textContent=usb?"切换到无线":"切换到 USB";
   }));
   return {
     paired() { mode.hidden = false; },
@@ -362,8 +362,53 @@ export function nextControl(doc,view,review) {
   return {button,identity:key,practice};
 }
 
+// Snapshot only the intended answer for the lifetime of the native click.
+// The durable receipt contains neither the answer nor the image.
+export function matchesIntent(attempt,input) {
+  const answer=input.type==="answer" ? input.answer : null;
+  if(attempt.confidence!==undefined && answer?.confidence!==attempt.confidence)return false;
+  if(attempt.values) {
+    return !answer?.dontKnow && !answer?.other && answer?.values?.length===attempt.values.length &&
+      attempt.values.every(value=>answer.values.includes(value));
+  }
+  if(attempt.text===undefined)return false;
+  if(attempt.kind==="thinking")return input.type==="thinking" && (input.content.text||"").trim()===attempt.text.trim();
+  return !!answer && !answer.dontKnow && (answer.text||"").trim()===attempt.text.trim();
+}
+
 export function activate(ctx) {
   let current;
+  function record(state,attempt,status) {
+    const {id,version,count,identity,owner,usb}=attempt;
+    const result={id,version,count,state:status};
+    const offline=current!==state || state.owner!==owner || state.page?.identity!==identity;
+    void ctx.call("exchange",{op:"receipt",owner,identity,usb,result,offline}).catch(()=>{
+      if(!offline && current===state && state.owner===owner && state.page?.identity===identity)
+        state.retryReceipt={identity,result};
+    });
+  }
+  // Claim a tablet tap before clicking the native submit control, which may
+  // synchronously start an interceptor. A rejected tap is safe to retry only
+  // if we know no host submission was initiated.
+  function submitIntent(state,page,offer,command,apply) {
+    if(!command?.attempt) return apply();
+    if(state.attempts.has(command.attempt))return;
+    state.attempts.add(command.attempt);
+    if(state.attempts.size>128)state.attempts.delete(state.attempts.values().next().value);
+    const attempt={id:command.attempt,version:command.version,count:command.count,
+      identity:page.identity,owner:state.owner,usb:state.usb,confidence:offer?.confidence,
+      values:offer?.selected?.map(i=>page.layout?.values[i]),text:offer?.text,kind:offer?.kind};
+    if(!offer || state.intent || state.review || state.submitting || state.version!==attempt.version ||
+       !(command.submit===true && offer.kind || command.index===-1 && attempt.values?.length)) {
+      record(state,attempt,"unsent");
+      return;
+    }
+    state.intent=attempt;
+    if(apply()!=="submit" && state.intent===attempt) {
+      state.intent=undefined;
+      record(state,attempt,"unsent");
+    }
+  }
   const controls = new Map();
   function close(state) {
     if (current !== state) return;
@@ -379,11 +424,14 @@ export function activate(ctx) {
   function changeBinding(state) {
     state.binding++;
     state.choices.reset();
+    state.writing.reset();
     state.watch=crypto.randomUUID();
   }
 
   function setPage(state, page) {
     if (page?.identity !== state.page?.identity) {
+      state.intent=undefined;
+      state.retryReceipt=undefined;
       changeBinding(state);
       state.ui?.reset();
       state.preview = undefined;
@@ -406,8 +454,7 @@ export function activate(ctx) {
     }
     const sent=state.sent===frame.version;
     state.ui?.picture(true,state.figure);
-    const path=frame.direct ? frame.direct+(["加密中继","iroh"].includes(frame.direct)?"":" 直连")+(Number.isFinite(frame.rtt) ? " · "+frame.rtt+" ms" : "") :
-      frame.wireless ? "无线" : "USB";
+    const path=connectionLabel(frame)+(frame.shareNotes===false?" · 仅做题":frame.shareNotes?" · 含项目笔记":"");
     state.ui?.show(sent ? "已随答案提交" : "已连接 · " + frame.count + " 笔",
       state.page?.prompt,state.preview,!controls.has(state.target) ? "请展开顶部更多菜单刷新题目，或加宽窗口以自动跟随" :
       state.review?.next ? "平板正在显示上题反馈，请在平板点「下一题」继续。" :
@@ -519,7 +566,13 @@ export function activate(ctx) {
       }
       if (!state.page) {
         wait = 800;
-        show("等待题目", top ? "打开一道可作答的题目后会自动连接" : "请在顶部更多菜单中打开平板手写");
+        let ready;
+        if(top) {
+          try { ready=await ctx.call("exchange",{op:"standby",owner,usb:state.usb}); } catch {}
+          if(current!==state || owner!==state.owner || state.page || state.browsing)return;
+          wait=1600;
+        }
+        show(ready?.ready?"已连接 · 等待题目":"等待题目", top ? "打开一道可作答的题目后会自动显示在平板上" : "请在顶部更多菜单中打开平板手写");
         return;
       }
       const page = state.page;
@@ -546,10 +599,22 @@ export function activate(ctx) {
       const liveInput=!review && !choices && top?.readContext();
       const editable=liveInput?.surface==="session" && liveInput.sessionId===state.sessionId && liveInput.view.input;
       const writing=state.writing.offer(doc,page,editable && project(editable)?.identity===page.identity ? editable : undefined);
+      const retry=state.retryReceipt;
+      if(retry?.identity===page.identity) {
+        await ctx.call("exchange",{op:"receipt",owner:state.owner,identity:page.identity,usb,result:retry.result,offline:true});
+        if(state.retryReceipt===retry)state.retryReceipt=undefined;
+      }
       const frame = await ctx.call("exchange", {op:"sync", owner:state.owner, identity:page.identity,
         prompt:page.prompt,figureId:state.figure?.id,known,launch,usb,choices,feedback,writing,
         watch:ctx.onNotification && !usb ? watch : undefined});
-      if (current !== state || state.browsing || state.page !== page || state.watch!==watch || state.review!==review) return;
+      if (current !== state || state.browsing || state.page !== page || state.watch!==watch || state.review!==review) {
+        const stale=frame.tap?.attempt ? frame.tap : frame.write;
+        if(stale?.attempt && !state.attempts.has(stale.attempt)) {
+          state.attempts.add(stale.attempt);
+          record(state,{...stale,id:stale.attempt,identity:page.identity,owner,usb},"unsent");
+        }
+        return;
+      }
       // Push updates arrive independently. Renew the lease and reconcile dropped events.
       if(frame.streaming) wait=1200;
       if(state.version===before || frame.version===state.version) display(state,frame);
@@ -577,41 +642,32 @@ export function activate(ctx) {
         }
       }
       if (frame.askBusy) wait=100;
-      // Only 0.16+ tablets explicitly advertise idle in-session note exchange.
-      // One incremental transfer per idle slot, never switch the active paper.
-      if(frame.background && !frame.askBusy && !frame.tap && !frame.advance && !frame.write &&
-         known===frame.version && (Date.now()>=(state.notePoll||0) || frame.retry!==state.retry)) {
-        state.retry=frame.retry;
-        state.notePoll=Date.now()+5000;
-        try {
-          const result=await ctx.call("exchange",{op:"notes",background:true,owner:state.owner,usb});
-          if(result?.pending) state.notePoll=Date.now()+700;
-        } catch { state.notePoll=Date.now()+10000; }
-      }
-      if (writing && frame.write && controls.get(state.target)===control && !state.changing) {
+      // No awaited database/export work between receiving a tablet action and applying it.
+      if(frame.bookPending)wait=Math.min(wait,80);
+      if (frame.write) submitIntent(state,page,writing,frame.write,()=>{
+        if (!writing || controls.get(state.target)!==control || state.changing) return;
         const latest=top.readContext();
         const input=latest?.surface==="session" && latest.sessionId===state.sessionId && latest.view.input;
         const fresh=input && project(input);
-        if(fresh?.identity===page.identity) state.writing.apply(doc,fresh,input,frame.write,state.version);
         state.nextView=0;
         wait=50;
-      }
-      if (choices && frame.tap?.token===choices.token && (!frame.tap.version || frame.tap.version===state.version)) {
+        if(fresh?.identity===page.identity) return state.writing.apply(doc,fresh,input,frame.write,state.version);
+      });
+      if (frame.tap) submitIntent(state,page,choices,frame.tap,()=>{
+        if (!choices || frame.tap.token!==choices.token || (frame.tap.version && frame.tap.version!==state.version)) return;
         const live=controls.get(state.target)?.top.readContext();
         const input=live?.surface==="session" && live.sessionId===state.sessionId && live.view.input;
         const fresh=input && project(input);
-        if (fresh?.identity===page.identity && !state.changing && controls.get(state.target)===control) {
-          state.choices.apply(control.button.ownerDocument,fresh,input,frame.tap);
-        }
-        state.choices.reset();
         state.nextView=0;
         wait=30;
-      }
+        if (fresh?.identity===page.identity && !state.changing && controls.get(state.target)===control)
+          return state.choices.apply(control.button.ownerDocument,fresh,input,frame.tap);
+      });
     } catch (error) {
       if (current !== state) return;
-      state.choices.reset();
       const reason = String(error.message || error);
       const busy = /正在恢复|等待抬笔|保存中/.test(reason);
+      if(!busy) {state.choices.reset();state.writing.reset();}
       wait = busy ? 160 : 1400;
       show(busy ? "正在同步" : "未同步 · 自动重试", reason + (busy ? "" : "。同步成功前会暂停提交。"));
     } finally {
@@ -643,7 +699,7 @@ export function activate(ctx) {
       if (same) return;
     }
     const state = current = {owner:crypto.randomUUID(), watch:crypto.randomUUID(), target:top.surfaceTarget, sessionId:view.sessionId, usb:false,
-      binding:0,writing:new WritingBridge(),choices:new ChoiceBridge(),controller:new AbortController(), version:"", sent:"", launch:true, nextView:0, page:project(view.view.input)};
+      binding:0,attempts:new Set(),writing:new WritingBridge(),choices:new ChoiceBridge(),controller:new AbortController(), version:"", sent:"", launch:true, nextView:0, page:project(view.view.input)};
     try {
       state.panel = ctx.ui.openSidePanel(state.target, {
         title:"平板手写", onClose:() => close(state),
@@ -663,9 +719,9 @@ export function activate(ctx) {
               return {owner:state.owner,usb:state.usb,paired,launch:true,
                 call:input=>ctx.call("exchange",input),
                 markdown:(root,text,signal)=>ctx.ui.mountMarkdown(root,{text},{signal}),
-                finish(usb) {
+                finish(usb,resume) {
                   if (current!==state) return;
-                  state.owner=crypto.randomUUID();
+                  if(!resume || usb!==state.usb)state.owner=crypto.randomUUID();
                   state.usb=usb;
                   setMode(usb);
                   state.browsing=false;
@@ -678,6 +734,15 @@ export function activate(ctx) {
                 }};
             },async input=>{
               const result=await ctx.call("exchange",{op:"lan",...input});
+              state.paired=result.paired;
+              if(current===state && input.action==="usbApp") {
+                state.launch=true;
+                state.loaded=false;
+                state.version="";
+                state.preview=undefined;
+                changeBinding(state);
+                ui.reset();
+              }
               if(current===state && ["invite","mode","confirm","forget","auto","forgetAuto","irohOn","irohOff","irohForget"].includes(input.action)) {
                 state.usb=false;
                 changeBinding(state);
@@ -690,7 +755,7 @@ export function activate(ctx) {
               }
               return result;
             });
-          void ctx.call("exchange",{op:"status"}).then(info=>ui.connection(info||{})).catch(()=>{});
+          void ctx.call("exchange",{op:"status"}).then(info=>{state.paired=info?.paired;ui.connection(info||{});}).catch(()=>{});
           return () => {
             ui.dispose();
             queueMicrotask(() => { if (signal.aborted && state.ui === ui) close(state); });
@@ -729,7 +794,8 @@ export function activate(ctx) {
     hasPendingInput(target) {
       return !!current?.preview && current.sent !== current.version &&
         current.target === target.surfaceTarget && current.page?.identity === identity(target) &&
-        (target.type === "thinking" || (target.type==="answer" && target.question.mode==="text" && current.preview.roles?.final>0));
+        (target.type === "thinking" || (target.type==="answer" && target.question.mode==="text" &&
+         (current.preview.roles?.final>0 || current.preview.roles?.draft>0)));
     },
     async intercept(input, context) {
       const state = current;
@@ -739,18 +805,34 @@ export function activate(ctx) {
       if (state.page?.identity !== id) throw new Error(state.review ?
         "平板还在显示上一题反馈，请在平板点「下一题」后再提交" : "题目切换中，请等待平板同步或退出联动");
       // Read-only final check. A submission must never select a page or use a stale cached image.
-      const frame = await readOriginal(state,id);
-      context.signal.throwIfAborted();
+      if(state.submitting) throw Error("本题正在提交，请勿重复操作");
+      const intent=state.intent;
+      let frame;
+      state.submitting=true;
+      try {
+        if(intent && !matchesIntent(intent,input))throw Error("答案或把握度已改变，请核对后重新提交");
+        frame = await readOriginal(state,id);
+        context.signal.throwIfAborted();
+        if(intent && (intent.identity!==id || intent.version!==frame.version || intent.count!==frame.count))
+          throw Error("笔迹已经改变，请核对后重新提交");
+      } catch(error) {
+        if(intent) record(state,intent,"unsent");
+        throw error;
+      } finally {
+        state.submitting=false;
+        if(state.intent===intent)state.intent=undefined;
+      }
+      const attempt=intent || {id:crypto.randomUUID(),identity:id,version:frame.version,count:frame.count,
+        owner:state.owner,usb:state.usb};
       const submitted=state.page;
-      const review=startReview(submitted,context);
+      const review=startReview(submitted,context,input);
       context.onAccepted(() => {
-        if (current!==state) return;
+        record(state,attempt,"accepted");
+        if (current!==state || state.owner!==attempt.owner || state.page?.identity!==id) return;
         state.review=review;
         state.nextView=0;
         state.choices.reset();
         setPage(state,submitted);
-        if (submitted.layout || context.type==="thinking" || context.type==="answer")
-          void ctx.call("exchange",{op:"receipt",owner:state.owner,identity:id,usb:state.usb}).catch(()=>{});
       });
       if (!frame.count || state.sent === frame.version) return;
       context.onAccepted(() => {
@@ -759,7 +841,7 @@ export function activate(ctx) {
           ctx.refreshSubmissions();
         }
       });
-      if(input.type==="answer" && context.question.mode==="text" && frame.roles?.final &&
+      if(input.type==="answer" && context.question.mode==="text" && (frame.roles?.final || frame.roles?.draft) &&
           !input.answer.text?.trim() && !input.answer.images.length) {
         return {...input,answer:{...input.answer,images:[{type:"image",mimeType:"image/png",data:frame.png}]}};
       }

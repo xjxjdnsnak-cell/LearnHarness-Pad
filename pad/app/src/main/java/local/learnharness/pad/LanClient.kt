@@ -73,7 +73,8 @@ internal class LanClient(context:Context,
         paired=data!=null
     }
 
-    fun scan(raw:String) {
+    val permissionId get()=saved?.optString("permissions")?.ifBlank { "existing-lan" }
+    fun scan(raw:String,permissionId:String) {
         require(raw.length<=1024 && raw.startsWith("LHPAD1:"))
         val data=JSONObject(raw.removePrefix("LHPAD1:"))
         require(data.getString("id").matches(Regex("[a-f0-9]{16}")) &&
@@ -83,7 +84,7 @@ internal class LanClient(context:Context,
         val hosts=data.getJSONArray("hosts")
         require(hosts.length() in 1..12)
         for(i in 0 until hosts.length()) localIp(hosts.getString(i))
-        invite=data
+        invite=data.put("permissions",permissionId)
         address=null
         status="正在连接电脑"
     }
@@ -197,6 +198,7 @@ internal class LanClient(context:Context,
                             } else {
                                 val creds=obj.getJSONObject("device")
                                 val next=JSONObject().put("device",creds).put("id",data.getString("id"))
+                                    .put("permissions",data.getString("permissions"))
                                     .put("hosts",hosts).put("pin",trust.pin).put("port",port)
                                 try {
                                     val out=file.startWrite()
