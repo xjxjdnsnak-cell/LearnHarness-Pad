@@ -1,5 +1,4 @@
-window.renderQuestion = (source) => {
-  const root = document.getElementById("question");
+function printMarkdown(source) {
   const math = [];
   const escape = text => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
@@ -64,10 +63,60 @@ window.renderQuestion = (source) => {
       node.textContent = token.raw;
     }
   }
-  root.replaceChildren(fragment);
-  root.classList.remove("source");
+  return fragment;
+}
+
+// Only this local script can make rows. Learner Markdown can't supply button
+// markup, redirects, events or scripts. Every click is rechecked by the Pad.
+window.renderQuestion = (source, labels=[], style="") => {
+  const root=document.getElementById("question");
+  root.className=style;
+  root.replaceChildren(printMarkdown(source));
+  if (!labels.length) return;
+  const group=document.createElement("div");
+  group.className="options";
+  labels.forEach((label,index)=>{
+    const row=document.createElement("button");
+    row.type="button";
+    row.disabled=true;
+    const letter=document.createElement("span");
+    letter.className="letter";
+    letter.textContent=String.fromCharCode(65+index);
+    const body=document.createElement("div");
+    body.className="label";
+    body.append(printMarkdown(label));
+    row.append(letter,body);
+    let pressed;
+    row.onpointerdown=()=>{pressed=row.dataset.revision};
+    row.onclick=event=>{
+      if (!event.isTrusted || row.disabled || (event.detail && pressed!==row.dataset.revision)) return;
+      // WebView consumes this local click; navigation and network stay blocked.
+      location.href="/answer/"+row.dataset.revision+"/"+index;
+    };
+    group.append(row);
+  });
+  root.append(group);
 };
-window.renderQuestion(document.getElementById("question").textContent);
+
+window.markAnswers = (revision,multi,selected,enabled) => {
+  const group=document.querySelector("#question .options");
+  if (!group) return;
+  group.setAttribute("role",multi?"group":"radiogroup");
+  [...group.children].forEach((row,i)=>{
+    row.setAttribute("role",multi?"checkbox":"radio");
+    row.setAttribute("aria-checked",String(selected.includes(i)));
+    row.dataset.revision=String(revision);
+    row.disabled=!enabled;
+  });
+};
+
+// A stylus drag makes a quote. A tap selects the entire row, including math.
+window.optionAt = (x,y,revision) => {
+  const w=document.documentElement.clientWidth;
+  const row=document.elementFromPoint(x*w,y*w)?.closest(".options > button");
+  if (!row || row.disabled || row.dataset.revision!==String(revision)) return -1;
+  return [...row.parentNode.children].indexOf(row);
+};
 
 // Coordinates are relative to the WebView's width, including y. Client
 // rectangles already account for vertical and horizontal scrolling.

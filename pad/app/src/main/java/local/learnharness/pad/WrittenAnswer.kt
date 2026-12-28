@@ -112,15 +112,22 @@ internal class WrittenAnswer(private val prefs:SharedPreferences) {
 }
 
 @Composable
-internal fun AnswerDock(b:InkBoard, compact:Boolean=false) {
+internal fun AnswerDock(b:InkBoard, compact:Boolean=false,fullRows:Boolean=false,review:(()->Unit)?=null) {
     val link=b.link
     val w=link.written
     val choices=link.answers.choices
-    if(link.feedback.current!=null || link.answers.accepted || b.capture!=null) return
+    // Do not show a hand-in action next to the quote composer. Dismissing
+    // the quote restores the same host selection and confidence.
+    if(link.feedback.current!=null || link.answers.accepted || b.capture!=null || link.quotes.items.isNotEmpty()) return
     var expanded by remember(b.pageId) { mutableStateOf(false) }
     var preview by remember(b.pageId) { mutableStateOf(false) }
     ConfidenceBar(link.confidence, link.connected && link.answers.pending == null &&
-        !link.answers.uncertain && !w.pending && !w.uncertain)
+        !link.answers.uncertain && !w.pending && !w.uncertain && !link.handIns.waiting,fullRows)
+    if(fullRows && choices!=null) {
+        Spacer(Modifier.height(14.dp))
+        AnswerBar(link,b.canRequestSubmit,true,review,canReview=!b.inkPending)
+        return
+    }
     if(w.conflict) {
         Text("电脑也修改了答案 · "+w.remote.take(150),color=MaterialTheme.colorScheme.error)
         Row {

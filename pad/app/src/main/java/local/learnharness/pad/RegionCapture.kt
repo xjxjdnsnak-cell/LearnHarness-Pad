@@ -77,10 +77,16 @@ internal class RegionCapture(
 private val accent = 0xff294e88.toInt()
 
 private fun drawRegions(canvas: Canvas, regions: List<Region>, numbers: List<Int>, zoom: Float, paint: Paint,
-                        trail: List<Dot> = emptyList()) {
+                        trail: List<Dot>? = null) {
     regions.forEach { drawOutline(canvas,it.outline,true,zoom,paint) }
-    if (trail.size>1) drawOutline(canvas,trail,false,zoom,paint)
-    labelPositions(regions,zoom).forEachIndexed { i,p -> drawLabel(canvas,p,numbers[i],zoom,paint) }
+    if (trail!=null && trail.size>1) drawOutline(canvas,trail,false,zoom,paint)
+    if (regions.isEmpty()) return
+    // The exported overview retains its original numbering and scale.
+    val labels=if(trail==null)labelPositions(regions,zoom) else {
+        val viewport=canvas.clipBounds.let { Area(it.left.toFloat(),it.top.toFloat(),it.right.toFloat(),it.bottom.toFloat()) }
+        buildList { for(region in regions) add(region.box.badge(viewport,16f/zoom,this)) }
+    }
+    labels.forEachIndexed { i,p -> drawLabel(canvas,p,numbers[i],zoom,paint) }
 }
 
 private fun drawOutline(canvas: Canvas, points: List<Dot>, closed: Boolean, zoom: Float, paint: Paint) {

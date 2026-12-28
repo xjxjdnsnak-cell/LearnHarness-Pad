@@ -1,12 +1,12 @@
 * { box-sizing: border-box; }
-html { color: #202b40; font: 16px/1.7 sans-serif; -webkit-text-size-adjust: 100%; }
+html { color: #212633; font: 16px/1.7 sans-serif; -webkit-text-size-adjust: 100%; }
 body { margin: 0; padding: 0 0 8px; }
 main { overflow-wrap: anywhere; }
 .source { white-space: pre-wrap; }
 p, ul, ol, pre, blockquote, table, h1, h2, h3, h4, h5, h6 { margin: 0 0 10px; }
 h1, h2 { font-size: 1.22em; }
 h3, h4, h5, h6 { font-size: 1.06em; }
-strong, li::marker, h1, h2, h3 { color: #294e88; font-weight: 700; }
+strong, li::marker, h1, h2, h3 { color: #224881; font-weight: 700; }
 ul, ol { padding-left: 1.8em; }
 li { padding-left: .2em; margin: 2px 0; }
 blockquote { padding-left: .75em; border-left: 3px solid #8da7cf; color: #5b687f; }
@@ -15,7 +15,7 @@ pre { background: #e2ebfa; padding: .5em; border-radius: 6px; }
 pre code { padding: 0; }
 pre, table, .formula { max-width: 100%; overflow-x: auto; }
 .formula { display: inline-block; vertical-align: middle; padding: .08em .06em; }
-.formula.display { display: block; text-align: center; padding: .32em 0; }
+.formula.display { display: block; text-align: center; margin: .35em 0; padding: .45em .1em; }
 .katex { font-size: 1.1em; overflow-wrap: normal; }
 .katex-display { margin: 0; width: max-content; min-width: 100%; }
 table { display: block; border-collapse: collapse; }
@@ -24,7 +24,55 @@ th { background: #e2ebfa; }
 hr { border: 0; border-top: 1px solid #c5d0df; }
 
 main > :last-child { margin-bottom: 0; }
-.formula.display { margin: .35em 0; padding: .45em .1em; }
 .formula, pre, table { overscroll-behavior-x: contain; }
+:is(.formula, pre, table)::-webkit-scrollbar { height: 3px; }
+:is(.formula, pre, table)::-webkit-scrollbar-thumb { background: #a2b3cc; border-radius: 2px; }
 tr:nth-child(even) { background: #eff3fa; }
 img { max-width: 100%; height: auto; }
+
+.exam, .stem { font: 21px/1.82 "Noto Serif CJK SC", "Noto Serif SC", serif; }
+.exam br:has(+ .display), .exam .display + br { display: none; }
+.exam .formula.display { margin: .12em 0; padding-block: .16em; }
+.exam:has(.display, table, pre) .options { margin-top: 15px; }
+.exam:has(.display, table, pre) .options > button { min-height: 59px; padding-block: 8px; }
+.exam .katex, .stem .katex { font-size: 1.13em; }
+.lecture { font-size: 18px; line-height: 1.85; }
+.lecture .formula.display { margin: .65em 0; font-size: 1.23em; }
+.lecture p { margin-bottom: .8em; }
+.options { margin-top: 27px; padding-bottom: 4px; }
+.options > button {
+  display: flex; align-items: center; gap: 17px; width: 100%;
+  position: relative; min-height: 69px; margin: 0 0 3px;
+  color: inherit; background: transparent; text-align: left;
+  padding: 11px 36px 11px 17px; border: 0; border-radius: 8px;
+  font: inherit; font-size: 1.08em; line-height: 1.52;
+  background-image: linear-gradient(#dfdfdb,#dfdfdb); background-size: 100% 1px;
+  background-position: bottom; background-repeat: no-repeat; cursor: pointer; touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent; user-select: none;
+}
+.options > button:last-child, .options > button:has(+ [aria-checked=true]) { background-image: none; }
+.options .label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.options .label > :last-child { margin-bottom: 0; }
+.options .letter {
+  display: grid; place-items: center; flex: none; width: 30px; height: 30px;
+  border: 1px solid #a8b1bf; color: #5a6576; font: 500 15px/1 sans-serif; border-radius: 50%;
+}
+.options [role=checkbox] .letter { border-radius: 6px; }
+.options > button[aria-checked=true] { color: #224881; background: #e8effa; box-shadow: none; }
+.options [aria-checked=true] .letter { color: white; background: #224881; border-color: #224881; }
+.options [aria-checked=true]::after {
+  content: ""; position: absolute; right: 20px; top: calc(50% - 7px); width: 12px; height: 6px;
+  border: solid currentColor; border-width: 0 0 2px 2px; transform: rotate(-45deg);
+}
+.options > button:enabled:active { background: #dce7f8; }
+.options > button:disabled { opacity: 1; cursor: default; }
+@media (min-width: 560px) {
+  .exam, .stem { font-size: 23px; }
+  .lecture { font-size: 20px; }
+  .options { margin-top: 18px; }
+  .options > button { min-height: 59px; padding-block: 8px; }
+}
+@media (max-width: 290px) {
+  .exam, .stem, .lecture { font-size: 17px; }
+  .options > button { min-height: 55px; gap: 10px; padding-left: 8px; }
+}

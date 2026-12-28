@@ -13,7 +13,9 @@
   background: #294e88; color: white; border-color: transparent;
 }
 .lh-usb-panel {
-  overflow-y:auto; color:light-dark(#202b40,#dee4ee); background:light-dark(#f6f8fc,#202b40);
+  --lh-soft:light-dark(#59647a,#b8c0ce); --lh-accent:light-dark(#224881,#a4c6ff);
+  --lh-line:light-dark(#deded8,#393c42);
+  overflow:auto; color:light-dark(#212633,#f0f2f5); background:light-dark(#fbfaf6,#1e2024);
   display: flex; flex-direction: column; gap: 11px; padding: 14px;
   font-size: 14px; line-height: 1.6; height: 100%; box-sizing: border-box;
 }
@@ -29,21 +31,25 @@
 .lh-usb-panel header { display:flex; align-items:center; justify-content:space-between; gap: 8px; }
 .lh-usb-panel p { margin:0; padding:6px 0; line-height:1.75; overflow-wrap:anywhere; white-space:pre-wrap; overflow:auto; max-height:25%; }
 .lh-usb-panel > div {
-  flex: 1; min-height:200px; border-radius:12px; background:white; overflow:auto;
-  color:#5b687f; border:1px solid #dee4ee; text-align:center; display:flex; padding:10px;
+  flex:1 0 190px; min-height:190px; border-radius:8px; background:#f9f8f5; overflow:auto;
+  color:#5b6474; text-align:center; display:flex; padding:10px;
 }
 .lh-usb-panel > div > * { margin:auto; }
+.lh-usb-panel > div:not(.zoom) > img { mix-blend-mode:multiply; }
 .lh-usb-panel img { max-width:100%; max-height:100%; object-fit:contain; cursor:zoom-in; }
 .lh-usb-panel .lh-ink-live {
   width:100%; height:100%; flex:none; fill:none; stroke-linecap:round; stroke-linejoin:round; cursor:zoom-in;
 }
 .lh-usb-panel .zoom .lh-ink-live { width:200%; height:200%; cursor:zoom-out; }
 .lh-usb-panel .zoom img { max-width:none; max-height:none; cursor:zoom-out; }
-.lh-usb-panel footer { font-size:12px; opacity:.78; overflow-wrap:anywhere; }
 .lh-usb-panel small:empty { display:none; }
-.lh-usb-panel .lh-ink-roles { font-size:13px; line-height:1.65; padding:9px 12px; border-radius:10px; background:color-mix(in srgb,#3768ad 12%,transparent); }
 .lh-usb-panel button:disabled { cursor:default; opacity:.5; }
-.lh-usb-panel > button:not(:disabled):last-of-type,
+.lh-usb-panel > button:last-of-type {
+  font-size:14px; min-height:39px; border-radius:7px; background:light-dark(#e8effa,#2b3039);
+  color:inherit; border-color:light-dark(#c9d6e9,#434b58);
+}
+.lh-usb-panel > button:last-of-type:enabled:hover { color:white; background:#224881; }
+
 .lh-ink-original button[aria-pressed=true] { background:#294e88; color:white; border-color:transparent; }
 .lh-ink-original {
   margin:auto; width:min(94vw,1440px); height:90vh; padding:16px; box-sizing:border-box;
@@ -58,7 +64,6 @@
 .lh-ink-original > div { flex:1; min-height:0; overflow:auto; display:flex; background:white; border-radius:10px; }
 .lh-ink-original img { flex:none; width:100%; height:100%; margin:auto; }
 .lh-ink-original img.actual { max-width:none; max-height:none; height:auto; cursor:zoom-out; }
-.lh-usb-panel { overflow:auto; }
 .lh-book {
   margin:auto; width:min(94vw,1240px); height:88vh; padding:20px; border:0;
   border-radius:18px; color:#213b64; background:#f6f8fc; box-sizing:border-box;
@@ -104,14 +109,46 @@
 .lh-picture-picker section button:hover { border-color:#294e88; }
 .lh-picture-picker section img { width:100%; height:138px; cursor:pointer; }
 
-.lh-usb-panel > header { flex-wrap:wrap; gap:6px; }
-.lh-usb-panel > header strong { flex:1 0 108px; font-size:14px; }
-.lh-usb-panel > header strong.connected::before {
-  content:""; display:inline-block; width:7px; height:7px; margin-right:7px;
-  border-radius:50%; background:#3768ad; vertical-align:middle;
+.lh-usb-panel > header {
+  flex-wrap:wrap; gap:3px; border-bottom:1px solid var(--lh-line); padding:0 0 10px;
 }
-.lh-usb-panel > header button { border-color:transparent; padding-inline:7px; }
-
-.lh-local-row > button:last-child { margin-left:auto; }
-.lh-usb-panel button:focus-visible { outline:2px solid #3768ad; outline-offset:2px; }
-.lh-usb-panel > footer { line-height:1.7; }
+.lh-usb-panel > header button, .lh-usb-panel > footer button, .lh-paper-bar button {
+  border-color:transparent; padding:6px; color:var(--lh-soft); border-radius:6px;
+}
+.lh-usb-panel > header .lh-paper-connection {
+  flex:1; display:flex; align-items:center; gap:5px; padding-left:0; color:inherit; white-space:normal;
+}
+.lh-usb-panel > header strong { font-size:13px; line-height:1.45; font-weight:500; text-align:left; }
+.lh-usb-panel > header strong.connected::before {
+  content:""; display:inline-block; width:6px; height:6px; margin-right:7px;
+  border-radius:50%; background:var(--lh-accent); vertical-align:middle;
+}
+.lh-paper-connection[aria-expanded=true] span { transform:rotate(180deg); }
+.lh-local-row[hidden], .lh-paper-question[hidden] { display:none; }
+.lh-paper-route { flex-basis:100%; color:var(--lh-soft); }
+.lh-paper-route:empty { display:none; }
+.lh-local-row > button:last-of-type { margin-left:auto; }
+.lh-paper-question { flex:none; padding:4px 0 12px; border-bottom:1px solid var(--lh-line); }
+.lh-paper-question > div, .lh-paper-bar, .lh-usb-panel > footer {
+  display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;
+}
+.lh-paper-question strong { font-size:16px; font-weight:600; }
+.lh-paper-question > div span { color:var(--lh-accent); font-weight:500; font-size:12px; }
+.lh-paper-question > div span:not(:empty)::before { content:"✓ "; }
+.lh-paper-question > article {
+  font-size:16px; margin-top:10px; line-height:1.8; max-height:clamp(120px,23vh,340px);
+  overflow:auto; overflow-wrap:anywhere; overscroll-behavior:contain; scrollbar-width:thin;
+}
+.lh-paper-question article p { padding:0; margin:0 0 .6em; line-height:1.8; max-height:none; white-space:normal; overflow:visible; }
+.lh-paper-question article p:last-child { margin-bottom:0; }
+.lh-paper-question .katex { font-size:1.12em; overflow-wrap:normal; }
+.lh-paper-question :is(.katex-display,pre,table) { overflow-x:auto; padding-block:3px; margin:.3em 0; }
+.lh-paper-question table { display:block; max-width:100%; }
+.lh-paper-bar { margin-block:-4px; color:var(--lh-soft); }
+.lh-paper-bar strong { font-weight:500; font-size:13px; }
+.lh-usb-panel .lh-ink-roles, .lh-usb-panel .lh-paper-notice {
+  line-height:1.55; font-size:13px; color:var(--lh-soft); overflow-wrap:anywhere;
+}
+.lh-usb-panel .lh-paper-notice { color:inherit; }
+.lh-usb-panel > footer { border-top:1px solid var(--lh-line); padding-top:7px; }
+.lh-usb-panel button:focus-visible { outline:2px solid var(--lh-accent); outline-offset:2px; }

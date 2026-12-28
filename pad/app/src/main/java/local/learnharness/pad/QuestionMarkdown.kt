@@ -8,6 +8,8 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
+import org.json.JSONArray
 import android.text.TextUtils
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -30,9 +32,17 @@ import org.json.JSONTokener
 private const val ORIGIN = "https://pad.invalid/"
 
 // The reader can only load bundled scripts, CSS and fonts. No JS bridge or URL navigation.
-private class QuestionAssets(private val context: Context, private val ready: () -> Unit) : WebViewClient() {
+private class QuestionAssets(private val context: Context, private val choose:(Int,Int)->Unit,
+                             private val ready: () -> Unit) : WebViewClient() {
     override fun onPageFinished(view: WebView, url: String) = ready()
-    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest):Boolean {
+        val url=request.url.toString()
+        if(request.isForMainFrame && request.hasGesture() && url.startsWith(ORIGIN+"answer/")) {
+            val parts=request.url.pathSegments
+            if(parts.size==3) choose(parts[1].toIntOrNull() ?: -1,parts[2].toIntOrNull() ?: -1)
+        }
+        return true
+    }
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
         // WebView also intercepts the in-memory document created by loadDataWithBaseURL.
@@ -55,6 +65,36 @@ private class QuestionAssets(private val context: Context, private val ready: ()
 private class QuestionView(context: Context) : WebView(context) {
     private var shown: String? = null
     private var loaded = false
+    private var style=""
+    private var labels=emptyList<String>()
+    private var rows:AnswerRows?=null
+    private var revision=0
+    var onChoice:(String,Int)->Unit={_,_->}
+    var onTypesetFailure:()->Unit={}
+    private var pressedRevision=0
+    private val touchSlop=ViewConfiguration.get(context).scaledTouchSlop
+    private var tap=false
+    private var start=Dot(0f,0f)
+    private data class Mark(val path:Path,val badge:Dot)
+    private val marks=mutableMapOf<Excerpt,Mark>()
+    private var excerpts=emptyList<Excerpt>()
+    private val unit=resources.displayMetrics.density
+    private val badge=Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color=0xff2859ab.toInt()
+        textSize=14f*unit
+        textAlign=Paint.Align.CENTER
+    }
+    fun references(items:List<Excerpt>) {
+        if(items==excerpts)return
+        excerpts=items
+        marks.keys.retainAll(items.toSet())
+        invalidate()
+    }
+    private fun choose(stamp:Int,index:Int) {
+        val ticket=rows ?: return
+        if (isShown && visibility==VISIBLE && stamp==revision && ticket.enabled && index in labels.indices)
+            onChoice(ticket.choice.token,index)
+    }
     var selection: ReaderQuotes? = null
     var feedback: Feedback? = null
     var from = "prompt"
@@ -72,6 +112,17 @@ private class QuestionView(context: Context) : WebView(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        for ((item,mark) in marks) {
+            val index=excerpts.indexOf(item)
+            if(index<0)continue
+            canvas.drawPath(mark.path,pen)
+            val x=mark.badge.x
+            val y=mark.badge.y
+            badge.color=0xff2859ab.toInt()
+            canvas.drawCircle(x,y,14*unit,badge)
+            badge.color=Color.WHITE
+            canvas.drawText((index+1).toString(),x,y-(badge.ascent()+badge.descent())/2, badge)
+        }
         if (points.isEmpty()) return
         canvas.save()
         canvas.translate(scrollX.toFloat(),scrollY.toFloat())
@@ -87,6 +138,9 @@ private class QuestionView(context: Context) : WebView(context) {
                 return super.onTouchEvent(e)
             parent?.requestDisallowInterceptTouchEvent(true)
             pointer=e.getPointerId(0)
+            pressedRevision=revision
+            tap=true
+            start=Dot(e.x,e.y)
             ticket=quotes.begin(feedback)
             path.reset()
             path.moveTo(e.x,e.y)
@@ -98,6 +152,7 @@ private class QuestionView(context: Context) : WebView(context) {
         if (!cancelled) {
             fun point(x: Float,y: Float) {
                 val p=Dot(x,y)
+                if (tap && p.distance(start)>touchSlop) tap=false
                 if (points.isNotEmpty() && points.last().distance(p)<pen.strokeWidth/2) return
                 points.add(p)
                 path.lineTo(x,y)
@@ -112,12 +167,38 @@ private class QuestionView(context: Context) : WebView(context) {
             points.clear()
             val stamp=ticket
             val origin=from
-            if (shape==null) quotes.finish(stamp,origin,"")
+            if(cancelled || tap || width<=0) {
+                quotes.cancelStroke(stamp)
+                if(!cancelled && tap && width>0 && rows?.enabled==true) {
+                    val rev=pressedRevision
+                    val x=start.x/width
+                    val y=start.y/width
+                    evaluateJavascript("window.optionAt && window.optionAt($x,$y,$rev)") {
+                        choose(rev,it?.toIntOrNull() ?: -1)
+                    }
+                }
+            } else if(shape==null) quotes.finish(stamp,origin,"")
             else {
+                // Region.from turns a diagonal into a rectangle. Draw the
+                // region we actually quote, anchored to the scrolled page.
+                val dx=scrollX.toFloat()
+                val dy=scrollY.toFloat()
+                val trace=Path().apply {
+                    moveTo(shape.outline.first().x,shape.outline.first().y)
+                    for (p in shape.outline) lineTo(p.x,p.y)
+                    close()
+                    offset(dx,dy)
+                }
+                val anchor=shape.box.badge(Area(0f,0f,width.toFloat(),height.toFloat()),17f*unit,
+                    marks.values.map { Dot(it.badge.x-dx,it.badge.y-dy) })
                 val coords=shape.outline.joinToString(",","[","]") { "[${it.x/width},${it.y/width}]" }
                 evaluateJavascript("window.quoteAt && window.quoteAt($coords)") { json ->
                     val text=runCatching { JSONTokener(json).nextValue() as? String }.getOrNull()
-                    quotes.finish(stamp,origin,text.orEmpty())
+                    val item=quotes.finish(stamp,origin,text.orEmpty())
+                    if (item!=null) {
+                        marks[item]=Mark(trace,Dot(anchor.x+dx,anchor.y+dy))
+                        invalidate()
+                    }
                 }
             }
         }
@@ -135,26 +216,54 @@ private class QuestionView(context: Context) : WebView(context) {
             javaScriptEnabled = true
             setSupportZoom(false)
         }
-        webViewClient = QuestionAssets(context.applicationContext) {
+        webViewClient = QuestionAssets(context.applicationContext,::choose) {
             loaded = true
-            if (shown != initial) shown?.let { render(it) }
+            render()
         }
     }
 
-    private var initial: String? = null
-
-    // Update the existing document so the reader keeps their scroll position.
-    private fun render(text: String) {
-        val value = JSONObject.quote(text)
-        evaluateJavascript("if(window.renderQuestion){window.renderQuestion($value)}else{document.getElementById('question').textContent=$value}",null)
+    // Do not replace the document on selection, confidence or sync updates.
+    private fun markAnswers() {
+        if(labels.isEmpty())return
+        val state=rows
+        if(state==null) {
+            evaluateJavascript("window.markAnswers && window.markAnswers($revision,false,[],false)",null)
+            return
+        }
+        val checked=JSONArray(labels.indices.filter(state::checked))
+        evaluateJavascript("window.markAnswers && window.markAnswers($revision,${state.choice.multi},$checked,${state.enabled})",null)
+    }
+    private fun render() {
+        val value=JSONObject.quote(shown.orEmpty())
+        val key=shown
+        val count=labels.size
+        val script="""(function(){
+            if(!window.renderQuestion) return false;
+            window.renderQuestion($value,${JSONArray(labels)},"$style");
+            return document.querySelectorAll("#question .options > button").length===$count;
+        })()"""
+        evaluateJavascript(script) {
+            if (count>0 && key==shown && labels.size==count && it!="true")onTypesetFailure()
+        }
+        markAnswers()
     }
 
-    fun showQuestion(text: String) {
-        if (shown == text) return
-        shown = text
-        if (loaded) return render(text)
-        if (initial != null) return
-        initial = text
+    fun showQuestion(text:String,options:List<String>,appearance:String,answer:AnswerRows?) {
+        val content=shown!=text || labels!=options || style!=appearance
+        if (!content && rows==answer) return
+        revision++
+        rows=answer
+        if (!content) {
+            if(loaded)markAnswers()
+            return
+        }
+        val first=shown==null
+        shown=text
+        labels=options
+        style=appearance
+        marks.clear()
+        if (loaded) return render()
+        if (!first) return
         scrollTo(0,0)
         // Keep the escaped source readable if local typesetting fails.
         val html = """<!doctype html><html lang="zh-CN"><head>
@@ -174,7 +283,9 @@ private class QuestionView(context: Context) : WebView(context) {
 
 @Composable
 internal fun QuestionMarkdown(prompt: String, maxHeight: Int = 150, quotes: ReaderQuotes? = null,
-                              feedback: Feedback? = null, from: String = "prompt", visible:Boolean=true) {
+                              feedback: Feedback? = null, from: String = "prompt", visible:Boolean=true,
+                              style:String="", options:List<String> = emptyList(), rows:AnswerRows?=null,
+                              onChoice:(String,Int)->Unit={_,_->}, onTypesetFailure:()->Unit={}) {
     // A hidden prompt keeps its layout width and DOM. Do not shrink the WebView
     // to zero: that would reset scrollLeft in formulas, tables and code blocks.
     val size = Modifier.layout { child,constraints ->
@@ -193,6 +304,9 @@ internal fun QuestionMarkdown(prompt: String, maxHeight: Int = 150, quotes: Read
             it.selection=quotes.takeIf { visible }
             it.feedback=feedback
             it.from=from
-            it.showQuestion(prompt)
+            it.onChoice=onChoice
+            it.onTypesetFailure=onTypesetFailure
+            it.references(quotes?.items?.toList().orEmpty())
+            it.showQuestion(prompt,options,style,rows)
         })
 }

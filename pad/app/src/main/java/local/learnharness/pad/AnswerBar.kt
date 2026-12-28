@@ -33,6 +33,23 @@ internal data class Choices(val token: String, val size: Int, val multi: Boolean
     }
 }
 
+/** One ticket supplies both the typeset rows and the folded numeric dock. */
+internal data class AnswerRows(val choice:Choices,val pending:Int?,val enabled:Boolean) {
+    fun checked(i:Int)=when {
+        pending==null || pending==AnswerControl.SUBMIT -> i in choice.selected
+        !choice.multi -> i==pending
+        else -> (i in choice.selected) xor (i==pending)
+    }
+}
+
+internal fun PadLink.answerRows():AnswerRows? {
+    val choice=answers.choices ?: return null
+    val pending=answers.pending
+    val enabled=connected && feedback.current==null && !handIns.waiting && confidence.pending==null &&
+        pending==null && !answers.accepted && !answers.uncertain
+    return AnswerRows(choice,pending,enabled)
+}
+
 internal class AnswerControl {
     var choices by mutableStateOf<Choices?>(null)
         private set
@@ -105,23 +122,27 @@ internal class AnswerControl {
 }
 
 @Composable
-internal fun AnswerBar(link: PadLink, canRequest:Boolean) {
+internal fun AnswerBar(link: PadLink, canRequest:Boolean, fullRows:Boolean=false,
+                       review:(()->Unit)?=null, canReview:Boolean=false) {
     val model = link.answers
-    val choice = model.choices ?: return
-    val pending = model.pending
-    val enabled = link.connected && !link.handIns.waiting && link.confidence.pending == null && pending == null && !model.accepted && !model.uncertain
+    val rows = link.answerRows() ?: return
+    val choice = rows.choice
+    val pending = rows.pending
+    val enabled = rows.enabled
     val navy = MaterialTheme.colorScheme.primary
     Row(Modifier.fillMaxWidth().padding(vertical=2.dp), verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-        if(choice.multi) Text("多选",color=navy,fontSize=13.sp)
-        key(link.prompt) {
+        if(fullRows) {
+            if(review!=null) TextButton(onClick=review,
+                contentPadding=PaddingValues(horizontal=4.dp),enabled=canReview && canRequest && !link.handIns.waiting && pending==null) {
+                IconLine(Glyph.HISTORY,Color(0xff506484),19)
+                Text(" 上题反馈",fontSize=15.sp)
+            }
+        } else key(link.prompt) {
+            if(choice.multi) Text("多选",color=navy,fontSize=13.sp)
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(3.dp)) {
                 for (i in 0 until choice.size) {
-                    val selected = when {
-                        pending == null || pending == AnswerControl.SUBMIT -> i in choice.selected
-                        !choice.multi -> i == pending
-                        else -> (i in choice.selected) xor (i == pending)
-                    }
+                    val selected = rows.checked(i)
                     val shape = RoundedCornerShape(if (choice.multi) 6.dp else 14.dp)
                     Box(Modifier.size(48.dp).clip(shape)
                         .background(if (selected) navy else Color.White)
@@ -138,7 +159,9 @@ internal fun AnswerBar(link: PadLink, canRequest:Boolean) {
         if(model.uncertain && !link.handIns.supported) TextButton(onClick={model.uncertain=false}) { Text("请核对电脑 · 确认未提交") }
         Button(onClick={ model.tap(choice.token,AnswerControl.SUBMIT) },
             enabled=enabled && canRequest && choice.ready && choice.selected.isNotEmpty(),
-            contentPadding=PaddingValues(horizontal=12.dp),modifier=Modifier.height(48.dp),shape=RoundedCornerShape(10.dp)) {
+            contentPadding=PaddingValues(horizontal=12.dp),
+            modifier=if(fullRows)Modifier.weight(1f).height(54.dp) else Modifier.height(48.dp),
+            shape=RoundedCornerShape(8.dp)) {
             Text(when {
                 model.accepted -> "电脑已接收"
                 model.uncertain && link.handIns.inFlight && link.connected -> "提交中…"
@@ -148,7 +171,7 @@ internal fun AnswerBar(link: PadLink, canRequest:Boolean) {
                 pending == AnswerControl.SUBMIT -> "提交中…"
                 pending != null -> "同步中…"
                 else -> "提交"
-            },fontWeight=FontWeight.Bold)
+            },fontWeight=FontWeight.Bold,fontSize=if(fullRows)18.sp else 15.sp)
         }
     }
 }
@@ -189,21 +212,23 @@ internal class ConfidenceControl {
 }
 
 @Composable
-internal fun ConfidenceBar(model: ConfidenceControl, enabled: Boolean) {
+internal fun ConfidenceBar(model: ConfidenceControl, enabled: Boolean, compact:Boolean=false) {
     val selected = model.pending ?: model.value ?: return
     val primary = MaterialTheme.colorScheme.primary
-    Column(Modifier.fillMaxWidth().padding(horizontal=12.dp)) {
-        Text(if (model.pending == null) "把握度  $selected%" else "把握度  $selected% · 同步中",
-            fontSize=13.sp, color=primary)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.spacedBy(2.dp)) {
+    val muted=MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.fillMaxWidth().padding(horizontal=if(compact)0.dp else 12.dp)) {
+        Text(if (model.pending==null)"把握度" else "把握度 · 同步中",fontSize=14.sp,color=muted)
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
             for (stop in ConfidenceControl.stops) {
-                val active = stop == selected
-                Box(Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(8.dp))
-                    .background(if (active) primary else MaterialTheme.colorScheme.surfaceContainer)
-                    .toggleable(active, enabled=enabled && model.pending == null, role=Role.RadioButton) {
+                val active=stop==selected
+                Box(Modifier.weight(1f).height(48.dp)
+                    .toggleable(active,enabled=enabled && model.pending==null,role=Role.RadioButton) {
                         model.select(stop)
-                    }, contentAlignment=Alignment.Center) {
-                    Text("$stop%", color=if (active) Color.White else primary, fontSize=13.sp, maxLines=1)
+                    },contentAlignment=Alignment.Center) {
+                    if(active) Box(Modifier.fillMaxWidth().height(32.dp)
+                        .background(MaterialTheme.colorScheme.secondaryContainer,RoundedCornerShape(6.dp)))
+                    Text("$stop%", color=if(active)primary else muted,fontSize=14.sp,
+                        fontWeight=if(active)FontWeight.SemiBold else FontWeight.Normal,maxLines=1)
                 }
             }
         }

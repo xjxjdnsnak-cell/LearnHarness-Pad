@@ -38,10 +38,22 @@ class History<T>(initial: Map<Long, T> = emptyMap()) {
     }
 }
 
+internal fun figureCamera(width:Float,height:Float,left:Float,top:Float,w:Float,h:Float,leaveRoom:Boolean):Camera {
+    val available=height-32f
+    val maxHeight=if(leaveRoom)minOf(available,maxOf(available*.56f,200f)) else available
+    val scale=minOf((width-32f)/w,maxHeight/h).coerceIn(.25f,1.6f)
+    return Camera(scale,(width-w*scale)/2-left*scale,16f-top*scale)
+}
+
 data class Camera(val scale: Float = 1f, val dx: Float = 0f, val dy: Float = 0f) {
     // dy is relative to the canvas. Keep the same point under the pen when the
     // question, feedback or tool strips change the canvas origin in the window.
     fun reanchor(oldTop: Float, newTop: Float) = copy(dy = dy + (oldTop - newTop))
+
+    // A large reader opening above the paper changes the viewport, not the
+    // draft. Moving by that entire height could put the first lines offscreen.
+    fun fitReader(oldTop:Float,newTop:Float,question:Boolean):Camera =
+        if(question && kotlin.math.abs(oldTop-newTop)>=140f) this else reanchor(oldTop,newTop)
 
     fun gesture(fromX: Float, fromY: Float, toX: Float, toY: Float, factor: Float): Camera {
         val next = (scale * factor).coerceIn(0.25f, 5f)

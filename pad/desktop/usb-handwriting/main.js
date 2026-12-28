@@ -19,19 +19,30 @@ export function identity(target) {
 export function project(input) {
   const id = identity(input);
   if (!id || input.available === false || input.revealed === false) return;
-  let prompt;
   const layout=choiceLayout(input);
+  const sources=[];
+  const clean=text=>extractFigures(text,input.sessionId,sources).prompt;
+  let prompt;
+  const rows=[];
   if (input.type === "answer") {
     const q = input.question;
-    const choices = q.mode === "text" ? [] : q.options.map((opt,i) =>
-      (layout ? String.fromCharCode(65+i) : i+1) + ". " + opt.label + (opt.description ? "  " + opt.description : ""));
-    prompt = [q.question,q.context,...choices].filter(Boolean).join("\n");
-  } else if (input.type === "plugin-question-answer") prompt = input.input.question;
-  else prompt = input.problem.statement;
-  if (typeof prompt === "string" && prompt.trim()) {
-    const result=extractFigures(prompt,input.sessionId);
-    return {identity:id,prompt:result.prompt,layout,...(result.sources.length ? {sources:result.sources} : {})};
+    prompt=clean([q.question,q.context].filter(Boolean).join("\n"));
+    if (q.mode!=="text") q.options.forEach((opt,i)=>{
+      const line=(layout ? String.fromCharCode(65+i) : i+1)+". "+opt.label+
+        (opt.description ? "  "+opt.description : "");
+      if (prompt) prompt+="\n";
+      if (layout) rows.push(prompt.length);
+      prompt+=clean(line);
+    });
+  } else {
+    const text=input.type==="plugin-question-answer" ? input.input.question : input.problem.statement;
+    if (typeof text!=="string") return;
+    prompt=clean(text);
   }
+  // UTF-16 offsets into the learner-facing text, after image substitution. No
+  // extra copies of answers, private values or inference from A./B. in prose.
+  if (prompt.trim()) return {identity:id,prompt,layout,...(rows.length ? {rows} : {}),
+    ...(sources.length ? {sources} : {})};
 }
 
 export function roleSummary(roles) {
@@ -145,7 +156,52 @@ function liveOverlay(doc,paper) {
   return {draw,reset,background,active:()=>layer.style.display==="block"};
 }
 
-function createPreview(root, stop, changeTransport, read, getContext, choose, beginNotes, configure) {
+// Keep the sidebar on the host's own Markdown/KaTeX renderer. The source
+// remains unmodified in the protocol, notebook and hand-in.
+export function printedStem(page) {
+  const raw=page?.prompt || "";
+  const stem=page?.rows?.length ? raw.slice(0,page.rows[0]).trimEnd() : raw;
+  const [first,...rest]=stem.split("\n");
+  const heading=first.replace(/^#+\s*/,"").replace(/\*\*|\$/g,"").trim();
+  const match=/^第\s*([0-9零〇一二三四五六七八九十百]+)\s*题(?:\s*[（(]\s*共\s*\d+\s*题\s*[）)])?[.。:：]?$/.exec(heading);
+  const body=rest.join("\n").trimStart();
+  return match && body ? {title:"第 "+match[1]+" 题",body} : {title:"本题",body:stem || raw};
+}
+
+function questionReader(add,panel,mount) {
+  const section=add("section",panel);
+  section.className="lh-paper-question";
+  section.hidden=true;
+  const label=add("div",section);
+  const name=add("strong",label);
+  const receipt=add("span",label);
+  const slot=add("article",section);
+  let widget,previous;
+  function reset() {
+    widget?.dispose();
+    widget=previous=undefined;
+    slot.replaceChildren();
+    section.hidden=true;
+  }
+  return {reset,show(page,status) {
+    if(!page) { if(previous) reset(); return; }
+    receipt.textContent=status;
+    if(previous?.identity===page.identity && previous.prompt===page.prompt) return;
+    reset();
+    previous=page;
+    const {title,body}=printedStem(page);
+    name.textContent=title;
+    section.hidden=false;
+    // Inline images have already become local figure labels. Do not let
+    // reference-syntax images or embedded HTML issue extra network requests.
+    const text=body.replace(/!\[/g,"&#33;[").replace(/<(img|image|source|video|audio|iframe|embed|object|svg|link|style|script)\b/gi,"&lt;$1");
+    try { widget=mount(slot,text); }
+    catch { slot.textContent=body; }
+    slot.scrollTop=slot.scrollLeft=0;
+  }};
+}
+
+function createPreview(root, stop, changeTransport, read, getContext, choose, beginNotes, configure, markdown) {
   const doc = root.ownerDocument;
   const add = (tag, parent, text) => {
     const node = doc.createElement(tag);
@@ -156,10 +212,12 @@ function createPreview(root, stop, changeTransport, read, getContext, choose, be
   const panel = add("section",root);
   panel.className = "lh-usb-panel";
   const header = add("header",panel);
-  const status = add("strong",header,"正在连接平板…");
-  const exit = add("button",header,"退出联动");
-  exit.type = "button";
-  exit.onclick = stop;
+  const connection=add("button",header);
+  connection.type="button";
+  connection.className="lh-paper-connection";
+  const status=add("strong",connection,"正在连接平板…");
+  const caret=add("span",connection,"⌄");
+  caret.setAttribute("aria-hidden","true");
   const mode = add("button",panel,"切换到 USB");
   mode.type = "button";
   mode.hidden = true;
@@ -170,8 +228,20 @@ function createPreview(root, stop, changeTransport, read, getContext, choose, be
   const setup=pairing(add,panel,configure);
   const row=panel.querySelector(".lh-local-row");
   row.append(mode);
-  const prompt = add("p",panel);
-  const pictures = picker(add,panel,getContext,choose);
+  const route=add("span",row);
+  route.className="lh-paper-route";
+  let connectedBefore=false;
+  function expand(open) {
+    connection.setAttribute("aria-expanded",String(open));
+    row.hidden=!open;
+  }
+  expand(true);
+  connection.onclick=()=>expand(row.hidden);
+  const reader=questionReader(add,panel,markdown);
+  const paperBar=add("section",panel);
+  paperBar.className="lh-paper-bar";
+  const paperLabel=add("strong",paperBar,"手写原稿");
+  const pictures=picker(add,panel,getContext,choose,paperBar);
   pictures.update(false,false);
   const paper = add("div",panel);
   const hint = add("span",paper,"请在平板打开 Learn Harness Pad");
@@ -270,10 +340,24 @@ function createPreview(root, stop, changeTransport, read, getContext, choose, be
       if (ticket === request) { loading = false; enabled(); }
     }
   };
-  const note = add("footer",panel,"提交时附到「你的思考」。退出联动后只提交电脑上的内容。");
+  const note=add("small",panel);
+  note.className="lh-paper-notice";
+  note.setAttribute("role","status");
+  const footer=add("footer",panel);
+  const scope=add("button",footer,"连接详情");
+  scope.type="button";
+  scope.onclick=()=>{ expand(true); connection.focus(); };
+  const exit=add("button",footer,"退出联动");
+  exit.type="button";
+  exit.title="停止同步，之后只提交电脑上的内容";
+  exit.onclick=stop;
   const disposeNotes=notebook(add,panel,header,()=>beginNotes(!mode.hidden,usb=>{
     mode.textContent=usb?"切换到无线":"切换到 USB";
   }));
+  const more=add("button",header,"•••");
+  more.type="button";
+  more.setAttribute("aria-label","连接与配对");
+  more.onclick=()=>expand(row.hidden);
   return {
     paired() { mode.hidden = false; },
     connection(info) {
@@ -293,6 +377,7 @@ function createPreview(root, stop, changeTransport, read, getContext, choose, be
     },
     reset() {
       pictures.reset();
+      reader.reset();
       breakdown.textContent="";
       pictures.update(false,false);
       live.reset();
@@ -304,9 +389,17 @@ function createPreview(root, stop, changeTransport, read, getContext, choose, be
       if (dialog.open) dialog.close();
       clear();
     },
-    show(text, title, png, message, connected = false, detail = "") {
-      status.title=detail;
-      status.classList.toggle("connected",connected);
+    show(text, page, png, message, connected, detail = "", receipt="") {
+      // A short in-progress poll must not reopen the pairing controls.
+      if(connected!==undefined && connected!==connectedBefore) {
+        if(panel.querySelector(".lh-local-pair").hidden) expand(!connected);
+        connectedBefore=connected;
+      }
+      if(route.textContent!==detail)route.textContent=detail;
+      const scopeLabel=detail.includes("仅做题")?"仅做题":detail.includes("含项目笔记")?"含项目笔记":"连接详情";
+      if(scope.textContent!==scopeLabel)scope.textContent=scopeLabel;
+      connection.title=detail || "连接与配对";
+      status.classList.toggle("connected",!!connected);
       ready = connected && !!png;
       if (!connected) {
         if (dialog.open) dialog.close();
@@ -315,11 +408,12 @@ function createPreview(root, stop, changeTransport, read, getContext, choose, be
       enabled();
       // USB already returns a flattened PNG. Never cover it with the empty background.
       live.draw({},png);
-      status.textContent = text;
-      breakdown.textContent=roleSummary(png?.roles)+(png?.roles?.draft && !png.roles.final
-        ? "。可直接提交，AI 将结合答案和草稿判断。" : "");
-      prompt.textContent = title || "";
-      prompt.hidden = !title;
+      status.textContent=text;
+      const summary=roleSummary(png?.roles);
+      const count=png?.count;
+      paperLabel.textContent="手写原稿"+(count ? " · "+count+" 笔" : "");
+      breakdown.textContent=png?.roles?.final || png?.roles?.discarded ? summary : "";
+      reader.show(page,receipt);
       image.hidden = live.active() || !png;
       hint.hidden = live.active() || !!png;
       hint.textContent = message || "在平板上写下你的思路";
@@ -329,7 +423,8 @@ function createPreview(root, stop, changeTransport, read, getContext, choose, be
         image.dataset.version = png.version;
       }
       if (!png) { image.removeAttribute("src"); delete image.dataset.version; }
-      note.textContent = ((png || live.active()) && message) || "提交时附到「你的思考」。退出联动后只提交电脑上的内容。";
+      const notice=(png || live.active()) && message || "";
+      if(note.textContent!==notice) note.textContent=notice;
     },
     dispose() { setup.dispose();disposeNotes(); this.reset(); panel.remove(); }
   };
@@ -441,25 +536,26 @@ export function activate(ctx) {
       state.figure = null;
       state.figureError = "";
       state.page = page;
-      state.ui?.show("正在切换题目…",page?.prompt,undefined,"等待平板同步本题");
+      state.ui?.show("正在切换题目…",page,undefined,"等待平板同步本题");
       ctx.refreshSubmissions();
     } else state.page = page;
   }
 
   function display(state,frame) {
     if(state.version!==frame.version) {
-      state.preview=frame.count ? {version:frame.version,data:frame.png,svg:frame.svg,box:frame.box,roles:frame.roles} : undefined;
+      state.preview=frame.count ? {count:frame.count,version:frame.version,data:frame.png,svg:frame.svg,box:frame.box,roles:frame.roles} : undefined;
       state.version=frame.version;
       ctx.refreshSubmissions();
     }
     const sent=state.sent===frame.version;
     state.ui?.picture(true,state.figure);
     const path=connectionLabel(frame)+(frame.shareNotes===false?" · 仅做题":frame.shareNotes?" · 含项目笔记":"");
-    state.ui?.show(sent ? "已随答案提交" : "已连接 · " + frame.count + " 笔",
-      state.page?.prompt,state.preview,!controls.has(state.target) ? "请展开顶部更多菜单刷新题目，或加宽窗口以自动跟随" :
+    const receipt=sent ? "已随答案提交" : state.review ? (frame.count?"提交后有新笔迹":"已提交") :
+      frame.count ? "电脑已收稿" : "";
+    state.ui?.show("平板已连接",state.page,state.preview,!controls.has(state.target) ? "请展开顶部更多菜单刷新题目，或加宽窗口以自动跟随" :
       state.review?.next ? "平板正在显示上题反馈，请在平板点「下一题」继续。" :
-      sent ? "本次手写稿已提交。继续书写可更新草稿。" : state.figureError ||
-        (state.figure && !frame.count ? "已同步题图，写下批注后会连同题图一起提交" : ""),true,path);
+      state.figureError ||
+        (state.figure && !frame.count ? "已同步题图，写下批注后会连同题图一起提交" : ""),true,path,receipt);
   }
 
   const unsubscribe=ctx.onNotification?.(({topic,data})=>{
@@ -469,7 +565,7 @@ export function activate(ctx) {
       changeBinding(state);
       state.ui?.reset();
       state.ui?.picture(false,state.figure);
-      state.ui?.show("无线重连中",state.page.prompt,state.preview,"等待重新同步，暂时无法提交");
+      state.ui?.show("无线重连中",state.page,state.preview,"等待重新同步，暂时无法提交",false);
       return;
     }
     if(data.version) display(state,{...data,wireless:true});
@@ -503,7 +599,7 @@ export function activate(ctx) {
       state.figureError="";
       state.preview=undefined;
       state.ui?.reset();
-      state.ui?.show("正在同步题图…",state.page.prompt,undefined,"正在等待平板确认底图");
+      state.ui?.show("正在同步题图…",state.page,undefined,"正在等待平板确认底图");
     } finally { state.changing=false; }
   }
 
@@ -529,7 +625,7 @@ export function activate(ctx) {
     if (state.browsing) return;
     const owner=state.owner;
     let wait = 360;
-    const show = (title, message) => state.ui?.show(title,state.page?.prompt,state.preview,message);
+    const show = (title,message,connected) => state.ui?.show(title,state.page,state.preview,message,connected);
     try {
       const control = controls.get(state.target);
       const top = control?.top;
@@ -572,7 +668,7 @@ export function activate(ctx) {
           if(current!==state || owner!==state.owner || state.page || state.browsing)return;
           wait=1600;
         }
-        show(ready?.ready?"已连接 · 等待题目":"等待题目", top ? "打开一道可作答的题目后会自动显示在平板上" : "请在顶部更多菜单中打开平板手写");
+        show(ready?.ready?"已连接 · 等待题目":"等待题目", top ? "打开一道可作答的题目后会自动显示在平板上" : "请在顶部更多菜单中打开平板手写",!!ready?.ready);
         return;
       }
       const page = state.page;
@@ -605,7 +701,7 @@ export function activate(ctx) {
         if(state.retryReceipt===retry)state.retryReceipt=undefined;
       }
       const frame = await ctx.call("exchange", {op:"sync", owner:state.owner, identity:page.identity,
-        prompt:page.prompt,figureId:state.figure?.id,known,launch,usb,choices,feedback,writing,
+        prompt:page.prompt,rows:page.rows,figureId:state.figure?.id,known,launch,usb,choices,feedback,writing,
         watch:ctx.onNotification && !usb ? watch : undefined});
       if (current !== state || state.browsing || state.page !== page || state.watch!==watch || state.review!==review) {
         const stale=frame.tap?.attempt ? frame.tap : frame.write;
@@ -669,7 +765,7 @@ export function activate(ctx) {
       const busy = /正在恢复|等待抬笔|保存中/.test(reason);
       if(!busy) {state.choices.reset();state.writing.reset();}
       wait = busy ? 160 : 1400;
-      show(busy ? "正在同步" : "未同步 · 自动重试", reason + (busy ? "" : "。同步成功前会暂停提交。"));
+      show(busy ? "正在同步" : "未同步 · 自动重试", reason + (busy ? "" : "。同步成功前会暂停提交。"),busy ? undefined : false);
     } finally {
       if (current === state && owner===state.owner && !state.browsing) state.timer = setTimeout(() => update(state),wait);
     }
@@ -754,7 +850,7 @@ export function activate(ctx) {
                 ui.connection(result);
               }
               return result;
-            });
+            },(slot,text)=>ctx.ui.mountMarkdown(slot,{text},{signal}));
           void ctx.call("exchange",{op:"status"}).then(info=>{state.paired=info?.paired;ui.connection(info||{});}).catch(()=>{});
           return () => {
             ui.dispose();
