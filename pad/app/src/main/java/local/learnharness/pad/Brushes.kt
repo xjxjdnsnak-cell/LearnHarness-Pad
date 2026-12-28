@@ -23,7 +23,7 @@ data class Favorite(
             Favorite(Pen.MONO, 0xff17212b.toInt()),
             Favorite(Pen.INK, 0xff245db8.toInt()),
             Favorite(Pen.MONO, 0xffd04440.toInt(), 1.8f),
-            Favorite(Pen.MONO, 0xff12745b.toInt(), 1.4f),
+            Favorite(Pen.MONO, 0xff7e4f9f.toInt(), 1.4f),
             Favorite(Pen.MARK, 0xffffcf32.toInt()))
         fun read(a: JSONArray): Favorite {
             fun f(i: Int) = a.getDouble(i).toFloat()
@@ -78,7 +78,22 @@ class PenCase(private val prefs: SharedPreferences) {
 
 // Feed transformed input, including coalesced points, to Ink's low-latency renderer.
 // Predictions get a separate filter state so they can never affect the permanent path.
-class InputFilter(private val pen: Favorite, private val density: Float) {
+internal fun usePrediction(dx: Float, dy: Float, aheadX: Float, aheadY: Float, density: Float): Boolean {
+    // Cap errant forecasts at slow speeds and reject estimates pointing behind a corner.
+    val limit = minOf(10f * density, 3f * hypot(dx,dy) + .5f * density)
+    return dx * aheadX + dy * aheadY > 0f && aheadX * aheadX + aheadY * aheadY <= limit * limit
+}
+
+internal fun steadyWeight(distanceDp: Float, elapsedMs: Long, turn: Boolean, ending: Boolean): Float {
+    if (turn || ending || elapsedMs !in 1L..24L || distanceDp <= 0f) return 0f
+    // Limit lag in both time and screen distance, regardless of zoom and sample rate.
+    val slow = (1f - distanceDp / (elapsedMs * .45f)).coerceIn(0f,1f)
+    return minOf(3f / (3f + elapsedMs) * slow, .38f, .32f / distanceDp)
+}
+
+class InputFilter(private val pen: Favorite, private val density: Float, private val steady: Boolean = false) {
+    private var lastDx = 0f
+    private var lastDy = 0f
     private var lastX=0f
     private var lastY=0f
     private var lastTime=-1L
@@ -86,12 +101,15 @@ class InputFilter(private val pen: Favorite, private val density: Float) {
     private val props = arrayOf(MotionEvent.PointerProperties())
     private val coords = arrayOf(MotionEvent.PointerCoords())
 
-    fun map(e: MotionEvent, i: Int, prediction: Boolean = false): MotionEvent {
+    // null means Ink can consume the original event. Only callers of obtain own a copy.
+    fun map(e: MotionEvent, i: Int, prediction: Boolean = false): MotionEvent? {
+        if (steady && prediction) return null
         if(lastTime<0) start=e.eventTime
-        e.getPointerProperties(i, props[0])
         var x=lastX
         var y=lastY
         var ms=lastTime
+        var dx=lastDx
+        var dy=lastDy
         var out: MotionEvent? = null
         for (n in 0..e.historySize) {
             val c = coords[0]
@@ -100,7 +118,17 @@ class InputFilter(private val pen: Favorite, private val density: Float) {
             if (historical) e.getHistoricalPointerCoords(i, n, c) else e.getPointerCoords(i, c)
             if(ms<0){x=c.x;y=c.y;ms=time}
             val ending = !historical && (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_POINTER_UP)
-            val weight = if (ending) 0f else pen.smooth * .72f
+            val stepX = c.x-x
+            val stepY = c.y-y
+            val weight = when {
+                steady && !prediction -> steadyWeight(hypot(stepX,stepY)/density, time-ms,
+                    dx*stepX + dy*stepY <= 0f, ending)
+                ending -> 0f
+                pen.smooth > 0 -> pen.smooth * .72f
+                else -> 0f
+            }
+            dx = stepX
+            dy = stepY
             c.x += (x-c.x)*weight
             c.y += (y-c.y)*weight
             if (pen.type == Pen.INK) {
@@ -109,7 +137,9 @@ class InputFilter(private val pen: Favorite, private val density: Float) {
                 c.pressure = tunedPressure(c.pressure, pen.strength, pen.curve, velocity, pen.speed, taper)
             }
             x=c.x; y=c.y; ms=time
+            if (steady && weight == 0f && e.historySize == 0 && e.pointerCount == 1) break
             if (out == null) {
+                e.getPointerProperties(i, props[0])
                 val action = when (e.actionMasked) {
                     MotionEvent.ACTION_POINTER_DOWN -> MotionEvent.ACTION_DOWN
                     MotionEvent.ACTION_POINTER_UP -> MotionEvent.ACTION_UP
@@ -119,8 +149,11 @@ class InputFilter(private val pen: Favorite, private val density: Float) {
                     e.buttonState, e.xPrecision, e.yPrecision, e.deviceId, e.edgeFlags, e.source, e.flags)
             } else out.addBatch(time, coords, e.metaState)
         }
-        if(!prediction){lastX=x;lastY=y;lastTime=ms}
-        return checkNotNull(out)
+        if (!prediction) {
+            lastX=x; lastY=y; lastTime=ms
+            lastDx=dx; lastDy=dy
+        }
+        return out
     }
 }
 

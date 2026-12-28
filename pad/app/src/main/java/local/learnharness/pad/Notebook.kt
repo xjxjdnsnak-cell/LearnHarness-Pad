@@ -52,6 +52,8 @@ internal interface NoteDao {
     @Query("SELECT * FROM Note WHERE uid=:uid") fun find(uid: String): Note
     @Query("SELECT * FROM Note WHERE uid=:uid") fun lookup(uid: String): Note?
     @Query("SELECT * FROM NoteSource WHERE uid=:uid") fun source(uid: String): NoteSource
+    @Query("SELECT s.uid,s.prompt,s.feedback FROM NoteSource s JOIN Note n ON s.uid=n.uid WHERE n.trash=:trash")
+    fun searchText(trash:Boolean):List<NoteText>
     @Query("SELECT COUNT(*) FROM NoteInk WHERE uid=:uid") fun count(uid:String):Int
     @Query("SELECT * FROM NoteInk WHERE uid=:uid ORDER BY id") fun ink(uid: String): List<NoteInk>
     @Insert fun create(note: Note)
@@ -198,13 +200,15 @@ internal class Notebook(context: Context, private val queue: ExecutorService) {
 
     fun lines(uid: String) = dao.ink(uid).associate { it.line.id to it.line.restore() }
     fun source(uid: String) = dao.source(uid)
+    fun searchText(trash:Boolean)=dao.searchText(trash)
 
     // Only the notes endpoint reads this database. Never accept a question key or file path.
-    fun exchange(request: JSONObject): JSONObject {
+    fun exchange(request: JSONObject,allowed:()->Boolean): JSONObject {
         val pick = request.optString("pick")
         val writable = request.optInt("schema")==2
         val push = if (writable) request.optJSONObject("push") else null
         val pair = queue.submit<Pair<JSONObject,PageSnapshot?>> {
+            check(allowed()) { "笔记同步已关闭" }
             val ack=request.optJSONObject("confirm")
             if(ack!=null) {
                 val uid=ack.getString("uid")
@@ -217,7 +221,10 @@ internal class Notebook(context: Context, private val queue: ExecutorService) {
             }
             if (push != null) {
                 require(pick == push.getString("uid"))
-                db.runInTransaction { accept(push) }
+                db.runInTransaction {
+                    check(allowed()) { "笔记同步已关闭" }
+                    accept(push)
+                }
                 refresh()
             }
             val index = JSONArray()

@@ -64,7 +64,7 @@ class Drafting(private val board: InkBoard, private val prefs: SharedPreferences
     private var lastMove = Dot(0f,0f)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
-    private val teal = 0xff096958.toInt()
+    private val teal = 0xff294e88.toInt()
     private val hold = Runnable {
         if (raw.size >= 3 && recognizeHold && figure == Figure.FREE) {
             fit = recognize(raw,board.camera.scale,snap)
@@ -207,7 +207,7 @@ class Drafting(private val board: InkBoard, private val prefs: SharedPreferences
         canvas.scale(1/zoom,1/zoom)
         val len = edge.length*zoom
         paint.style = Paint.Style.FILL
-        paint.color = 0xbee0f4ed.toInt()
+        paint.color = 0xbee2ebfa.toInt()
         canvas.drawRoundRect(0f,0f,len,52f,5f,5f,paint)
         paint.color = teal
         paint.strokeWidth = 1f
@@ -235,7 +235,7 @@ class Drafting(private val board: InkBoard, private val prefs: SharedPreferences
         canvas.scale(density,density)
         val rect = RectF(lens.x-lens.halfW,lens.y-lens.halfH,lens.x+lens.halfW,lens.y+lens.halfH)
         paint.style = Paint.Style.FILL
-        paint.color = 0x101b9984
+        paint.color = 0x103768ad
         canvas.drawRect(rect,paint)
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = 1.5f

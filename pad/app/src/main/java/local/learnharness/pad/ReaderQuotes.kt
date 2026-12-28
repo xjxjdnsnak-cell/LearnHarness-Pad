@@ -111,7 +111,7 @@ internal class ReaderQuotes {
     }.toString()
 }
 
-private val accent=Color(0xff125f52)
+private val accent=Color(0xff294e88)
 private val curved=RoundedCornerShape(12.dp)
 
 @Composable
@@ -123,7 +123,7 @@ internal fun QuoteBar(link: PadLink, visible: Boolean, addInk: () -> Unit) {
         return
     }
     BackHandler(enabled=!quotes.preview) { quotes.clear() }
-    Column(Modifier.fillMaxWidth().padding(vertical=4.dp).clip(curved).background(Color(0xffdff1e9))
+    Column(Modifier.fillMaxWidth().padding(vertical=4.dp).clip(curved).background(Color(0xffe2ebfa))
         .padding(horizontal=8.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically){
         Text("已圈 ${quotes.items.size} 处",color=accent,fontWeight=FontWeight.Bold)

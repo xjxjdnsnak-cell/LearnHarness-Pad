@@ -1,17 +1,17 @@
 * { box-sizing: border-box; }
-html { color: #213331; font: 16px/1.7 sans-serif; -webkit-text-size-adjust: 100%; }
+html { color: #202b40; font: 16px/1.7 sans-serif; -webkit-text-size-adjust: 100%; }
 body { margin: 0; padding: 0 0 8px; }
 main { overflow-wrap: anywhere; }
 .source { white-space: pre-wrap; }
 p, ul, ol, pre, blockquote, table, h1, h2, h3, h4, h5, h6 { margin: 0 0 10px; }
 h1, h2 { font-size: 1.22em; }
 h3, h4, h5, h6 { font-size: 1.06em; }
-strong, li::marker, h1, h2, h3 { color: #125f52; font-weight: 700; }
+strong, li::marker, h1, h2, h3 { color: #294e88; font-weight: 700; }
 ul, ol { padding-left: 1.8em; }
 li { padding-left: .2em; margin: 2px 0; }
-blockquote { padding-left: .75em; border-left: 3px solid #76ae9d; color: #425754; }
-code { background: #e1efea; border-radius: 4px; padding: .1em .22em; font-size: .92em; }
-pre { background: #e1efea; padding: .5em; border-radius: 6px; }
+blockquote { padding-left: .75em; border-left: 3px solid #8da7cf; color: #5b687f; }
+code { background: #e2ebfa; border-radius: 4px; padding: .1em .22em; font-size: .92em; }
+pre { background: #e2ebfa; padding: .5em; border-radius: 6px; }
 pre code { padding: 0; }
 pre, table, .formula { max-width: 100%; overflow-x: auto; }
 .formula { display: inline-block; vertical-align: middle; padding: .08em .06em; }
@@ -19,12 +19,12 @@ pre, table, .formula { max-width: 100%; overflow-x: auto; }
 .katex { font-size: 1.1em; overflow-wrap: normal; }
 .katex-display { margin: 0; width: max-content; min-width: 100%; }
 table { display: block; border-collapse: collapse; }
-th, td { border: 1px solid #b6d0c9; padding: .35em .7em; white-space: nowrap; }
-th { background: #dfefe8; }
-hr { border: 0; border-top: 1px solid #b6d0c9; }
+th, td { border: 1px solid #c5d0df; padding: .35em .7em; white-space: nowrap; }
+th { background: #e2ebfa; }
+hr { border: 0; border-top: 1px solid #c5d0df; }
 
 main > :last-child { margin-bottom: 0; }
 .formula.display { margin: .35em 0; padding: .45em .1em; }
 .formula, pre, table { overscroll-behavior-x: contain; }
-tr:nth-child(even) { background: #f1f6f5; }
+tr:nth-child(even) { background: #eff3fa; }
 img { max-width: 100%; height: auto; }

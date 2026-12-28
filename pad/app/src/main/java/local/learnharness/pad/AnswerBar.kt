@@ -43,16 +43,23 @@ internal class AnswerControl {
     private var sent = false
     private var sentAt = 0L
     var uncertain by mutableStateOf(false)
+    var notSent by mutableStateOf(false)
+        private set
 
     fun reset() {
         choices = null
         accepted = false
         uncertain=false
+        notSent=false
         clearTap()
     }
 
+    fun cancelQueued() {
+        if(!sent && pending==SUBMIT) { notSent=true; clearTap() }
+    }
+
     fun cancel() {
-        if(sent && pending==SUBMIT) uncertain=true
+        if(pending==SUBMIT) { if(sent) uncertain=true else notSent=true }
         clearTap()
         choices = choices?.copy(ready = false)
     }
@@ -68,19 +75,21 @@ internal class AnswerControl {
         if (index == SUBMIT) {
             if (!current.ready || current.selected.isEmpty()) return
         } else if (index !in 0 until current.size) return
+        notSent=false
         pending = index
     }
 
     fun confirm() {
         accepted = true
         uncertain=false
+        notSent=false
         clearTap()
     }
 
     // Never retry a click. A new ticket supersedes both queued and in-flight taps.
     fun sync(next: Choices?, paperReady: Boolean, now:Long=System.nanoTime()): Int? {
         if (next != choices || (sent && now-sentAt>=8_000_000_000L)) {
-            if(sent && pending==SUBMIT) uncertain=true
+            if(pending==SUBMIT) { if(sent) uncertain=true else notSent=true }
             clearTap()
             choices = next
         }
@@ -96,15 +105,15 @@ internal class AnswerControl {
 }
 
 @Composable
-internal fun AnswerBar(link: PadLink, saved:Boolean) {
+internal fun AnswerBar(link: PadLink, canRequest:Boolean) {
     val model = link.answers
     val choice = model.choices ?: return
     val pending = model.pending
-    val enabled = link.connected && pending == null && !model.accepted && !model.uncertain
-    val green = MaterialTheme.colorScheme.primary
+    val enabled = link.connected && !link.handIns.waiting && link.confidence.pending == null && pending == null && !model.accepted && !model.uncertain
+    val navy = MaterialTheme.colorScheme.primary
     Row(Modifier.fillMaxWidth().padding(vertical=2.dp), verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-        if(choice.multi) Text("多选",color=green,fontSize=13.sp)
+        if(choice.multi) Text("多选",color=navy,fontSize=13.sp)
         key(link.prompt) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(3.dp)) {
                 for (i in 0 until choice.size) {
@@ -115,28 +124,88 @@ internal fun AnswerBar(link: PadLink, saved:Boolean) {
                     }
                     val shape = RoundedCornerShape(if (choice.multi) 6.dp else 14.dp)
                     Box(Modifier.size(48.dp).clip(shape)
-                        .background(if (selected) green else Color.White)
-                        .border(1.dp,if (selected) green else Color(0xffb7d4cb),shape)
+                        .background(if (selected) navy else Color.White)
+                        .border(1.dp,if (selected) navy else Color(0xffc5d0df),shape)
                         .toggleable(selected,enabled,if (choice.multi) Role.Checkbox else Role.RadioButton) {
                             model.tap(choice.token,i)
                         },contentAlignment=Alignment.Center) {
-                        Text(('A'+i).toString(),color=if (selected) Color.White else green,
+                        Text(('A'+i).toString(),color=if (selected) Color.White else navy,
                             fontSize=17.sp,fontWeight=FontWeight.Bold)
                     }
                 }
             }
         }
-        if(model.uncertain) TextButton(onClick={model.uncertain=false}) { Text("请核对电脑 · 确认未提交") }
+        if(model.uncertain && !link.handIns.supported) TextButton(onClick={model.uncertain=false}) { Text("请核对电脑 · 确认未提交") }
         Button(onClick={ model.tap(choice.token,AnswerControl.SUBMIT) },
-            enabled=enabled && saved && choice.ready && choice.selected.isNotEmpty(),
+            enabled=enabled && canRequest && choice.ready && choice.selected.isNotEmpty(),
             contentPadding=PaddingValues(horizontal=12.dp),modifier=Modifier.height(48.dp),shape=RoundedCornerShape(10.dp)) {
             Text(when {
                 model.accepted -> "电脑已接收"
+                model.uncertain && link.handIns.inFlight && link.connected -> "提交中…"
+                model.uncertain -> "待确认"
                 !link.connected -> "等待重连"
+                (link.handIns.refused || model.notSent) && pending==null -> "重新提交"
                 pending == AnswerControl.SUBMIT -> "提交中…"
                 pending != null -> "同步中…"
                 else -> "提交"
             },fontWeight=FontWeight.Bold)
+        }
+    }
+}
+
+
+// Bind each change to the exact visible host draft. Never retry stale edits.
+internal class ConfidenceControl {
+    var value by mutableStateOf<Int?>(null)
+        private set
+    var pending by mutableStateOf<Int?>(null)
+        private set
+    private var token: String? = null
+    private var sentAt: Long? = null
+
+    fun select(stop: Int) {
+        if (value != null && stop != value && stop in stops && pending == null) pending = stop
+    }
+
+    fun reset() {
+        value = null
+        pending = null
+        token = null
+        sentAt = null
+    }
+
+    fun sync(next: String?, stop: Int?, now: Long = System.nanoTime()): Int? {
+        if (next.isNullOrBlank() || stop !in stops) { reset(); return null }
+        if (next != token || value != stop || sentAt?.let { now-it >= 4_000_000_000L } == true) {
+            reset()
+            token = next
+            value = stop
+        }
+        if (sentAt != null) return null
+        return pending?.also { sentAt = now }
+    }
+
+    companion object { val stops = listOf(0,30,50,70,90,100) }
+}
+
+@Composable
+internal fun ConfidenceBar(model: ConfidenceControl, enabled: Boolean) {
+    val selected = model.pending ?: model.value ?: return
+    val primary = MaterialTheme.colorScheme.primary
+    Column(Modifier.fillMaxWidth().padding(horizontal=12.dp)) {
+        Text(if (model.pending == null) "把握度  $selected%" else "把握度  $selected% · 同步中",
+            fontSize=13.sp, color=primary)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.spacedBy(2.dp)) {
+            for (stop in ConfidenceControl.stops) {
+                val active = stop == selected
+                Box(Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(8.dp))
+                    .background(if (active) primary else MaterialTheme.colorScheme.surfaceContainer)
+                    .toggleable(active, enabled=enabled && model.pending == null, role=Role.RadioButton) {
+                        model.select(stop)
+                    }, contentAlignment=Alignment.Center) {
+                    Text("$stop%", color=if (active) Color.White else primary, fontSize=13.sp, maxLines=1)
+                }
+            }
         }
     }
 }

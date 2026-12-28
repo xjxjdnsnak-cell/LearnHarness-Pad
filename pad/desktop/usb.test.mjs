@@ -253,17 +253,17 @@ function mount(call, initial=view) {
     change(next,history){input=next;transcript=history;},accept(){for (const callback of accepted) callback();} };
 }
 
-test("only final ink enables an image-only text answer and survives host validation",async()=>{
+test("drafts and final ink enable image-only text answers, discarded work alone does not",async()=>{
   const at={...target,question:{...target.question,mode:"text",options:[],kind:"explain"}};
   const input={...answer,answer:{text:"",images:[]}};
-  for(const final of [0,1]) {
-    const f=mount(async()=>({version:"v",count:1,png,roles:{draft:1-final,final,discarded:0}}),
+  for(const [draft,final,discarded] of [[0,0,1],[1,0,0],[0,1,0]]) {
+    const f=mount(async()=>({version:"v",count:1,png,roles:{draft,final,discarded}}),
       {...view,...at,draft:{text:""}});
     try {
       await wait(30);
-      assert.equal(f.pending(at),!!final);
+      assert.equal(f.pending(at),!!(draft||final));
       const prepared=preparePluginSubmission(await f.submit(at,input),at);
-      if(final) {
+      if(draft||final) {
         validatePluginBuiltinSubmissionAnswer(at.question,prepared.answer);
         assert.equal(prepared.answer.images[0].data,png);
         assert.equal(prepared.thinking.images.length,0);
@@ -593,4 +593,43 @@ test("USB hardware test only uses a dedicated synthetic question", {skip:process
     f.stop();
     try { await lastExchange; } finally { await release(); }
   }
+});
+
+test("quiz confidence uses the controlled range input, invalidates old submissions and accepts 0",()=>{
+  for(const multi of [true,false]){
+    const f=quiz(multi),page=project(f.input),root=f.document.querySelector("main");
+    const slider=f.document.createElement("input");
+    slider.type="range"; slider.value="50"; slider.setAttribute("data-testid","confidence-slider");
+    root.append(slider);
+    const changes=[];
+    slider.addEventListener("input",()=>changes.push(slider.value));
+    const offer=f.bridge.offer(f.document,page);
+    assert.equal(offer.confidence,50);
+    assert.equal(f.bridge.apply(f.document,page,f.input,{token:offer.token,confidence:0}),"confidence");
+    assert.deepEqual(changes,["0"]);
+    const zero=f.bridge.offer(f.document,page);
+    assert.equal(zero.confidence,0);
+    slider.value="90";
+    f.bridge.apply(f.document,page,f.input,{token:zero.token,index:-1});
+    assert.deepEqual(f.clicks,[]);
+    const now=f.bridge.offer(f.document,page);
+    f.bridge.apply(f.document,page,f.input,{token:now.token,confidence:80});
+    assert.deepEqual(changes,["0"]);
+    slider.disabled=true;
+    assert.equal(f.bridge.offer(f.document,page).confidence,undefined);
+  }
+});
+
+test("native teaching instructions are registered independently of student text and removed on stop", async()=>{
+  let registered,removed=false;
+  const cleanup=backend({
+    handle(){return ()=>{}},
+    registerInstructions(spec){registered=spec;return ()=>{removed=true}}
+  });
+  assert.deepEqual(registered.agents,["teacher","practice","prober"]);
+  assert.match(registered.text,/第一处错误/);
+  assert.match(registered.text,/不例行夸奖/);
+  assert.ok(!attach(answer,png,{draft:1,discarded:0,final:0}).thinking.text.includes(registered.text));
+  await cleanup();
+  assert.ok(removed);
 });

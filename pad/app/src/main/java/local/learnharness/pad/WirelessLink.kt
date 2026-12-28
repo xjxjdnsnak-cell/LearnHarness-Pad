@@ -137,6 +137,18 @@ internal class WirelessLink(private val context: Context,
     @Volatile private var peer: DirectPeer? = null
     private val retry = Runnable { connect() }
     val live = LiveInk()
+    val access=StudyAccess(context.getSharedPreferences("study-access",Context.MODE_PRIVATE))
+    private fun permissions()=when {
+        experimental -> iroh.permissionId
+        roaming -> profile?.optString("permissions")?.ifBlank { "existing-roaming" }
+        local -> lan.permissionId
+        wide -> "existing-wide"
+        else -> null
+    }
+    fun identify(remote:Boolean,station:String,session:String):Boolean {
+        val key=if(remote) permissions() else "usb-$station-$session"
+        return access.select(key,station,if(remote)"无线" else "USB")
+    }
 
     fun watch(msg: JSONObject) {
         if(experimental)return iroh.watch(msg,live)
@@ -189,6 +201,7 @@ internal class WirelessLink(private val context: Context,
         if (on) connect() else disconnect()
     }
     fun forget() {
+        access.clear()
         disconnect()
         if(experimental)return iroh.forget()
         if(roaming){
@@ -207,22 +220,25 @@ internal class WirelessLink(private val context: Context,
         wide = !file.delete() && file.exists()
         if (paired) status = "解除失败"
     }
-    fun useIroh(scan:String?=null){
+    fun useIroh(scan:String?=null,share:Boolean=false){
+        access.clear()
         disconnect()
-        if(scan!=null)iroh.scan(scan)
+        if(scan!=null)iroh.scan(scan,access.newPair(share))
         experimental=true
         roaming=false
         local=false
         prefs.edit().putBoolean("iroh",true).putBoolean("roaming",false).putBoolean("local",false).apply()
         toggle(true)
     }
-    fun useLocal(on:Boolean,scan:String?=null) {
-        if(scan?.startsWith("LHI1:")==true)return useIroh(scan)
+    fun useLocal(on:Boolean,scan:String?=null,share:Boolean=false) {
+        if(scan?.startsWith("LHI1:")==true)return useIroh(scan,share)
+        access.clear()
         if(scan?.startsWith("LHPAD2:")==true){
             val next=CrossPair(scan,{enrollment=it},{
                 enrolling=null
                 if(enabled)connect()
             }) { grant ->
+                grant.put("permissions",access.newPair(share))
                 val out=roamingFile.startWrite()
                 try {out.write(grant.toString().toByteArray());roamingFile.finishWrite(out)}
                 catch(e:Exception){roamingFile.failWrite(out);throw e}
@@ -237,7 +253,7 @@ internal class WirelessLink(private val context: Context,
             return
         }
         disconnect()
-        if(scan!=null) try { lan.scan(scan) } catch(e:Exception) {
+        if(scan!=null) try { lan.scan(scan,access.newPair(share)) } catch(e:Exception) {
             if(enabled) connect()
             throw e
         }

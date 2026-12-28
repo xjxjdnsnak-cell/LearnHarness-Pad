@@ -1,5 +1,27 @@
 // The host exposes a read-only question draft. Use its actual option buttons and
 // form, so keyboard, mouse and tablet share the same selection and submit path.
+export const confidenceStops = [0,30,50,70,90,100];
+
+export function confidenceOffer(root) {
+  const slider=root.querySelector('input[data-testid="confidence-slider"][type="range"]');
+  if (!slider || slider.disabled || slider.closest('[inert],[hidden],[aria-hidden="true"]')) return {};
+  const confidence=Number(slider.value);
+  return confidenceStops.includes(confidence) ? {confidence} : {};
+}
+
+// Use the host's controlled range input, never rewrite a stored answer.
+export function setConfidence(root,ticket,value) {
+  if (!confidenceStops.includes(value) || ticket.confidence===undefined ||
+      confidenceOffer(root).confidence!==ticket.confidence) return;
+  const slider=root.querySelector('input[data-testid="confidence-slider"][type="range"]');
+  const win=root.ownerDocument.defaultView;
+  const set=Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype,"value")?.set;
+  if (!set) return;
+  set.call(slider,String(value));
+  slider.dispatchEvent(new win.Event("input",{bubbles:true}));
+  return "confidence";
+}
+
 export function choiceLayout(input) {
   const q=input.question;
   if (input.type!=="answer" || !["quiz","ask"].includes(q.kind) ||
@@ -7,7 +29,7 @@ export function choiceLayout(input) {
       !q.options.length || q.options.length>26) return;
   const values=q.options.map(option=>option.value);
   if (new Set(values).size!==values.length) return;
-  return {values,multi:q.mode==="multi-select"};
+  return {values,multi:q.mode==="multi-select",quiz:q.kind==="quiz"};
 }
 
 function dock(document,layout) {
@@ -30,7 +52,7 @@ function dock(document,layout) {
     if (row.getAttribute("aria-checked")==="true") selected.push(i);
   }
   const ready=!!selected.length && !submit.disabled;
-  return {root,rows,submit,offer:{size:rows.length,multi,selected,ready}};
+  return {root,rows,submit,offer:{size:rows.length,multi,selected,ready,...(layout.quiz ? confidenceOffer(root) : {})}};
 }
 
 export class ChoiceBridge {
@@ -51,9 +73,13 @@ export class ChoiceBridge {
   // the network await, even when the question has the same title and options.
   apply(document,page,input,tap) {
     if (!this.last || this.last.ticket.token!==tap.token) return;
-    const {ticket}=this.last;
+    const {ticket,root}=this.last;
     if (this.offer(document,page)!==ticket) return;
     this.reset();
+    if (Object.hasOwn(tap,"confidence")) {
+      if (tap.index!==undefined) return;
+      return setConfidence(root,ticket,tap.confidence);
+    }
     const {index}=tap;
     const {values}=page.layout;
     const draft=input.draft;

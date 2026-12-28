@@ -13,20 +13,23 @@ data class Options(
     val quick: Boolean = false, val doubleKey: Boolean = false,
     val key: PenButton = PenButton.ERASE, val bottom: Boolean = false,
     val partial: Boolean = false, val filter: Filter = Filter.ALL, val once: Boolean = false,
-    val diameter: Float = 18f, val rectangle: Boolean = false, val fit: Boolean = false
+    val diameter: Float = 18f, val rectangle: Boolean = false, val fit: Boolean = false,
+    val steady: Boolean = true, val predict: Boolean = true
 ) {
     fun save(p: SharedPreferences) = p.edit().putBoolean("undo", undo).putBoolean("redo", redo)
         .putBoolean("scribble", scribble).putBoolean("quick", quick).putBoolean("doubleKey", doubleKey)
         .putString("key", key.name).putBoolean("bottom", bottom)
         .putBoolean("partial", partial).putString("filter", filter.name).putBoolean("once", once)
-        .putFloat("diameter", diameter).putBoolean("rectangle", rectangle).putBoolean("fit", fit).apply()
+        .putFloat("diameter", diameter).putBoolean("rectangle", rectangle).putBoolean("fit", fit)
+        .putBoolean("steady",steady).putBoolean("predict",predict).apply()
     companion object {
         fun read(p: SharedPreferences) = Options(p.getBoolean("undo", true), p.getBoolean("redo", true),
             p.getBoolean("scribble", false), p.getBoolean("quick", false), p.getBoolean("doubleKey", false),
             PenButton.valueOf(p.getString("key", "ERASE")!!),
             p.getBoolean("bottom", false), p.getBoolean("partial", false),
             Filter.valueOf(p.getString("filter", "ALL")!!), p.getBoolean("once", false),
-            p.getFloat("diameter", 18f), p.getBoolean("rectangle", false), p.getBoolean("fit", false))
+            p.getFloat("diameter", 18f), p.getBoolean("rectangle", false), p.getBoolean("fit", false),
+            p.getBoolean("steady",true), p.getBoolean("predict",true))
     }
 }
 
@@ -188,12 +191,12 @@ class Selection {
             }
         } else return
         paint.style = Paint.Style.FILL
-        paint.color = 0x16127165
+        paint.color = 0x16294e88
         paint.pathEffect = null
         canvas.drawPath(path, paint)
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = 1.4f/scale
-        paint.color = 0xff127165.toInt()
+        paint.color = 0xff294e88.toInt()
         paint.pathEffect = DashPathEffect(floatArrayOf(pad, pad*.6f), 0f)
         canvas.drawPath(path, paint)
     }
