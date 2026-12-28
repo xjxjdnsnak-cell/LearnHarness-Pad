@@ -112,20 +112,23 @@ internal class WirelessLink(private val context: Context,
     var roaming by mutableStateOf(hasProfile && prefs.getBoolean("roaming",false))
         private set
     val lan=LanClient(context,exchange,disconnected)
+    val iroh=IrohLink(context,exchange){live.stop();disconnected()}
+    var experimental by mutableStateOf(prefs.getBoolean("iroh",false))
+        private set
     var local by mutableStateOf(prefs.getBoolean("local",false))
         private set
     var wide by mutableStateOf(file.isFile)
         private set
-    val paired get()=roaming || if(local) lan.paired else wide
+    val paired get()=if(experimental) iroh.paired else roaming || if(local) lan.paired else wide
     var enabled by mutableStateOf(prefs.getBoolean("enabled",true))
         private set
     private var publicStatus by mutableStateOf("未连接")
     var status: String
-        get()=if(roaming && nearby.connected) nearby.status else if(local) lan.status else publicStatus
+        get()=if(experimental) iroh.status else if(roaming && nearby.connected) nearby.status else if(local) lan.status else publicStatus
         private set(value) { publicStatus=value }
     private var publicLatency by mutableIntStateOf(-1)
     var latency: Int
-        get()=if(roaming && nearby.connected) nearby.latency else if(local) lan.latency else publicLatency
+        get()=if(experimental) iroh.latency else if(roaming && nearby.connected) nearby.latency else if(local) lan.latency else publicLatency
         private set(value) { publicLatency=value }
     private var config: Pairing? = null
     private var foreground = false
@@ -136,6 +139,7 @@ internal class WirelessLink(private val context: Context,
     val live = LiveInk()
 
     fun watch(msg: JSONObject) {
+        if(experimental)return iroh.watch(msg,live)
         if(roaming && nearby.connected) return nearby.watch(msg,live)
         if(local) return lan.watch(msg,live)
         val target = peer ?: return
@@ -159,6 +163,7 @@ internal class WirelessLink(private val context: Context,
         disconnect()
     }
     private fun disconnect() {
+        iroh.stop()
         main.removeCallbacks(fallback)
         nearby.stop()
         if(enrolling!=null){
@@ -185,6 +190,7 @@ internal class WirelessLink(private val context: Context,
     }
     fun forget() {
         disconnect()
+        if(experimental)return iroh.forget()
         if(roaming){
             roamingFile.delete()
             profile=null
@@ -201,7 +207,17 @@ internal class WirelessLink(private val context: Context,
         wide = !file.delete() && file.exists()
         if (paired) status = "解除失败"
     }
+    fun useIroh(scan:String?=null){
+        disconnect()
+        if(scan!=null)iroh.scan(scan)
+        experimental=true
+        roaming=false
+        local=false
+        prefs.edit().putBoolean("iroh",true).putBoolean("roaming",false).putBoolean("local",false).apply()
+        toggle(true)
+    }
     fun useLocal(on:Boolean,scan:String?=null) {
+        if(scan?.startsWith("LHI1:")==true)return useIroh(scan)
         if(scan?.startsWith("LHPAD2:")==true){
             val next=CrossPair(scan,{enrollment=it},{
                 enrolling=null
@@ -228,12 +244,16 @@ internal class WirelessLink(private val context: Context,
         roaming=false
         config=null
         local=on
+        experimental=false
+        prefs.edit().putBoolean("iroh",false).apply()
         prefs.edit().putBoolean("local",on).putBoolean("roaming",false).apply()
         toggle(true)
     }
     fun useRoaming(){
         if(!hasProfile)return
         disconnect()
+        experimental=false
+        prefs.edit().putBoolean("iroh",false).apply()
         enrollment=""
         local=false
         roaming=true
@@ -251,6 +271,7 @@ internal class WirelessLink(private val context: Context,
     }
     private fun connect() {
         if(enrolling!=null)return
+        if(experimental){if(foreground && enabled)iroh.start();return}
         if(local) { if(foreground && enabled) lan.start();return }
         if(roaming && foreground && enabled){
             status="正在寻找同网电脑"

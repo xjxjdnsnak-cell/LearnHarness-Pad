@@ -14,6 +14,8 @@ data class Favorite(
     val edge: Float = .15f, val speed: Float = .1f
 ) {
     val argb get() = ((opacity*255).roundToInt() shl 24) or (rgb and 0xffffff)
+    // Immutable presets can share their native Ink brush across strokes.
+    internal val inkBrush by lazy { type.brush(argb, width) }
     fun json() = JSONArray(listOf(type.name, rgb, width, opacity, smooth, strength, curve, edge, speed))
 
     companion object {
@@ -77,32 +79,36 @@ class PenCase(private val prefs: SharedPreferences) {
 // Feed transformed input, including coalesced points, to Ink's low-latency renderer.
 // Predictions get a separate filter state so they can never affect the permanent path.
 class InputFilter(private val pen: Favorite, private val density: Float) {
-    private var last: Dot? = null
+    private var lastX=0f
+    private var lastY=0f
+    private var lastTime=-1L
     private var start = 0L
     private val props = arrayOf(MotionEvent.PointerProperties())
     private val coords = arrayOf(MotionEvent.PointerCoords())
 
     fun map(e: MotionEvent, i: Int, prediction: Boolean = false): MotionEvent {
-        if (last == null) start = e.eventTime
+        if(lastTime<0) start=e.eventTime
         e.getPointerProperties(i, props[0])
-        var prev = last
+        var x=lastX
+        var y=lastY
+        var ms=lastTime
         var out: MotionEvent? = null
         for (n in 0..e.historySize) {
             val c = coords[0]
             val historical = n < e.historySize
             val time = if (historical) e.getHistoricalEventTime(n) else e.eventTime
             if (historical) e.getHistoricalPointerCoords(i, n, c) else e.getPointerCoords(i, c)
-            val p = prev ?: Dot(c.x, c.y, time)
+            if(ms<0){x=c.x;y=c.y;ms=time}
             val ending = !historical && (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_POINTER_UP)
             val weight = if (ending) 0f else pen.smooth * .72f
-            c.x += (p.x-c.x)*weight
-            c.y += (p.y-c.y)*weight
+            c.x += (x-c.x)*weight
+            c.y += (y-c.y)*weight
             if (pen.type == Pen.INK) {
-                val velocity = hypot(c.x-p.x, c.y-p.y) / (density * (time-p.ms).coerceAtLeast(1))
+                val velocity = hypot(c.x-x, c.y-y) / (density * (time-ms).coerceAtLeast(1))
                 val taper = if (ending) pen.edge else pen.edge*(1f-(time-start)/50f).coerceIn(0f, 1f)
                 c.pressure = tunedPressure(c.pressure, pen.strength, pen.curve, velocity, pen.speed, taper)
             }
-            prev = Dot(c.x, c.y, time)
+            x=c.x; y=c.y; ms=time
             if (out == null) {
                 val action = when (e.actionMasked) {
                     MotionEvent.ACTION_POINTER_DOWN -> MotionEvent.ACTION_DOWN
@@ -113,7 +119,7 @@ class InputFilter(private val pen: Favorite, private val density: Float) {
                     e.buttonState, e.xPrecision, e.yPrecision, e.deviceId, e.edgeFlags, e.source, e.flags)
             } else out.addBatch(time, coords, e.metaState)
         }
-        if (!prediction) last = prev
+        if(!prediction){lastX=x;lastY=y;lastTime=ms}
         return checkNotNull(out)
     }
 }

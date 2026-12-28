@@ -48,8 +48,9 @@ internal fun StartGuide(b:InkBoard) {
             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 PairControls(relay)
                 if(!relay.local && !relay.roaming && relay.wide) Text("跨网 · "+if(relay.enabled) relay.status else "已关闭")
-                Text("USB · 等待电脑端手写插件连接")
-                Text("在电脑打开 LearnHarness，进入一道可作答的题目，点击「手写」。使用 USB 时请连接数据线并授权调试。")
+                HorizontalDivider()
+                Text("USB 连接",fontWeight=FontWeight.Bold)
+                Text("连接数据线并授权 USB 调试，在电脑打开题目后点「手写」。",fontSize=14.sp)
                 if(relay.paired && !relay.enabled) TextButton(onClick={relay.toggle(true)}){Text("开启无线连接")}
                 Text("保持平板在前台。局域网模式不会自动改用跨网连接。若连不上，请检查两端网络、热点隔离和电脑防火墙。",fontSize=14.sp)
             }
@@ -57,11 +58,11 @@ internal fun StartGuide(b:InkBoard) {
     } else if(d.welcome && !b.libraryOpen && b.draft==null) {
         var skip by remember { mutableStateOf(false) }
         fun finish() { d.welcome=false; d.prefs.edit().putBoolean("skip",skip).apply() }
-        AlertDialog(onDismissRequest={finish()},title={Text("今天想怎么学习？")},text={
+        AlertDialog(onDismissRequest={finish()},title={Text("开始书写")},text={
             Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                Button(onClick={finish();d.help=true},modifier=Modifier.fillMaxWidth()){Text("连接电脑 · AI 联动做题")}
-                OutlinedButton(onClick={finish()},modifier=Modifier.fillMaxWidth()){Text("自由书写")}
-                OutlinedButton(onClick={finish();b.libraryOpen=true},modifier=Modifier.fillMaxWidth()){Text("项目笔记")}
+                Button(onClick={finish()},modifier=Modifier.fillMaxWidth().height(52.dp),shape=RoundedCornerShape(10.dp)){Text("自由书写")}
+                OutlinedButton(onClick={finish();d.help=true},modifier=Modifier.fillMaxWidth().height(52.dp),shape=RoundedCornerShape(10.dp)){Text("连接电脑做题")}
+                OutlinedButton(onClick={finish();b.libraryOpen=true},modifier=Modifier.fillMaxWidth().height(52.dp),shape=RoundedCornerShape(10.dp)){Text("项目笔记")}
                 if(d.drafts.isNotEmpty()) Text("有 ${d.drafts.size} 份编辑草稿可在笔记中恢复",color=accent)
             }
         },confirmButton={ Row(verticalAlignment=Alignment.CenterVertically) {
@@ -104,6 +105,7 @@ internal fun StudyPanel(b:InkBoard,modifier:Modifier=Modifier) {
     val l=b.link
     val book=b.notebook
     Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(14.dp)) {
+        if(l.wireless.paired) Text(l.wireless.status+l.wireless.latency.let{if(it>=0)" · $it ms" else ""})
         Text("本机 · ${b.saveLabel} · ${b.count} 笔")
         Text(if(l.connected) l.transport+" · "+syncSummary(b) else "未联动题目 · 可继续书写")
         Text("提交 · "+when {
@@ -115,7 +117,7 @@ internal fun StudyPanel(b:InkBoard,modifier:Modifier=Modifier) {
         if(l.written.kind.isNotEmpty()) Text("输入 · "+if(l.written.synced && l.connected) "与电脑一致" else "等待同步")
         Text("笔记 · ${book.waiting} 篇待确认 · ${book.conflicts.size} 项冲突")
         if(book.lastSync>0) Text("最近确认 "+SimpleDateFormat("MM-dd HH:mm:ss",Locale.CHINA).format(Date(book.lastSync)))
-        if(book.waiting>0) Text("连接 0.16 版插件后空闲时同步，也可在电脑打开「手写 → 项目笔记」。")
+        if(book.waiting>0) Text("连接电脑后空闲时同步，也可在电脑打开「手写 → 项目笔记」。")
         if(b.desk.error.isNotBlank()) Text(b.desk.error,color=Color.Red)
         Button(onClick={b.retrySave(); b.desk.retry++}) { Text("立即重试") }
         if(book.conflicts.isNotEmpty()) TextButton(onClick={b.libraryOpen=true}) { Text("查看冲突") }

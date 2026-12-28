@@ -11,8 +11,10 @@ android {
         applicationId 'local.learnharness.pad'
         minSdk 29
         targetSdk 36
-        versionCode 24
-        versionName '0.19.0'
+        applicationIdSuffix '.iroh'
+        versionCode 25
+        versionName '0.19.0-iroh'
+        ndk { abiFilters 'arm64-v8a' }
         if (project.hasProperty('padQa')) applicationIdSuffix '.qa'
     }
     buildFeatures { compose true }
@@ -47,6 +49,12 @@ tasks.named('preBuild').configure {
 }
 
 dependencies {
+    if (System.getenv('IROHLAB')) {
+        def lab=System.getenv('IROHLAB')
+        implementation files("$lab/binding.jar","$lab/iroh-android-2.0.0.aar","$lab/jna-5.17.0.aar")
+    } else {
+        implementation 'computer.iroh:iroh-android:2.0.0'
+    }
     implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
     implementation 'com.google.zxing:core:3.5.4'
     implementation 'io.github.webrtc-sdk:android:150.7871.10'

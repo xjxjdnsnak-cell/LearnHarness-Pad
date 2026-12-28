@@ -257,7 +257,7 @@ private fun Library(b: InkBoard) {
                     Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                         Text(if(section=="项目") selected.name else section,Modifier.weight(1f),fontSize=21.sp,
                             maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.Bold)
-                        TextButton(onClick={ sort=(sort+1)%3 }) { Text(listOf("最近编辑","创建时间","标题排序")[sort]) }
+                        TextButton(onClick={ sort=(sort+1)%3 }) { Text(listOf("按编辑时间","按创建时间","按标题")[sort]) }
                         TextButton(onClick={cards=!cards;b.desk.prefs.edit().putBoolean("cards",cards).apply()}){Text(if(cards) "列表" else "卡片")}
                         if (linked || (b.currentNote==null && b.count>0))
                             TextButton(onClick=b::copyPaper,enabled=b.status=="已存本机") { Text(if(linked) "存为笔记" else "另存草稿") }
@@ -288,7 +288,7 @@ private fun Library(b: InkBoard) {
                             TextButton(onClick={b.desk.resume(uid){ b.draft=it }}) { Text("继续编辑草稿 · "+b.desk.drafts[uid].orEmpty().ifBlank{"未命名"}) }
                         }
                         items(visible,key={it.uid}) { n ->
-                            Surface(shape=shape,border=BorderStroke(1.dp,Color(0xffdce8e5)),
+                            Surface(shape=shape,border=if(cards) BorderStroke(1.dp,Color(0xffdce8e5)) else null,
                                 color=if(n.uid==b.currentNote?.uid) soft else Color.White) {
                                 Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically) {
                                     if(n.count>0 || cards) Box(Modifier.size(if(cards) 132.dp else 62.dp).clickable(enabled=!trash){b.openPaper(n.uid)}) { NoteImage(book,n,true) }
@@ -306,11 +306,21 @@ private fun Library(b: InkBoard) {
                                         TextButton(onClick={ book.edit(n,n.copy(favorite=!n.favorite)) }) {
                                             Text(if(n.favorite) "★" else "☆",fontSize=23.sp,color=if(n.favorite) Color(0xffb16b09) else faint)
                                         }
-                                        TextButton(onClick={ if(n.uid in b.desk.drafts) b.desk.resume(n.uid){b.draft=it} else b.draft=NoteDraft(n) }) { Text("编辑") }
-                                        TextButton(onClick={
-                                            if(n.uid!=b.currentNote?.uid || b.switchPage("")) book.edit(n,n.copy(trash=true))
-                                            else b.alert("请等待保存完成")
-                                        }) { Text("移入回收站",color=Color(0xff994431)) }
+                                        var actions by remember(n.uid){mutableStateOf(false)}
+                                        Box {
+                                            TextButton(onClick={actions=true}){Text("更多")}
+                                            DropdownMenu(expanded=actions,onDismissRequest={actions=false}){
+                                                DropdownMenuItem(text={Text("编辑")},onClick={
+                                                    actions=false
+                                                    if(n.uid in b.desk.drafts)b.desk.resume(n.uid){b.draft=it} else b.draft=NoteDraft(n)
+                                                })
+                                                DropdownMenuItem(text={Text("移入回收站",color=MaterialTheme.colorScheme.error)},onClick={
+                                                    actions=false
+                                                    if(n.uid!=b.currentNote?.uid || b.switchPage("")) book.edit(n,n.copy(trash=true))
+                                                    else b.alert("请等待保存完成")
+                                                })
+                                            }
+                                        }
                                     }
                                 }
                             }

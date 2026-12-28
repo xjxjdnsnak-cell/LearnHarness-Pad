@@ -49,9 +49,10 @@ internal fun PairControls(link:WirelessLink) {
             result(text)
         }
     }
-    Text(if(link.roaming) "自动直连 · "+link.status else if(link.local) "局域网 · "+link.status else "可扫描局域网或跨网配对码")
+    Text(if(link.experimental) link.status else if(link.roaming) "自动直连 · "+link.status else if(link.local) "局域网 · "+link.status else "请扫描电脑「手写」中的 iroh 配对码")
     if(link.enrollment.isNotEmpty()) Text(link.enrollment,color=MaterialTheme.colorScheme.primary)
-    if(!link.roaming) Text("跨网码会启用联网协商，手写和题目只在设备间直传。",style=MaterialTheme.typography.bodySmall)
+    Text("iroh 实验版会使用公共加密中继，直连可用时自动切换。",style=MaterialTheme.typography.bodySmall)
+    if(!link.experimental && link.iroh.paired) TextButton(onClick={link.useIroh()}) { Text("切换到 iroh") }
     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
         Button(onClick={
             camera.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)

@@ -20,7 +20,7 @@ await build({
 });
 await build({entryPoints:[join(source,"main.js")],outfile:join(output,"main.js"),
   platform:"browser",format:"esm",bundle:true});
-for (const name of ["manifest.json","styles.css"]) {
+for (const name of ["manifest.json","styles.css","iroh_host.py"]) {
   await copyFile(join(source,name),join(output,name));
 }
 await copyFile(new URL("../../node_modules/ws/LICENSE",import.meta.url),join(output,"LICENSE-ws.txt"));
